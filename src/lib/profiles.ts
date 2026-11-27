@@ -326,34 +326,46 @@ export async function upsertOwnProfile(input: {
   const trimmedAbout = input.about.trim().slice(0, 160);
 
   try {
+    const updatePayload = {
+      username: input.username.trim(),
+      display_name: input.display_name.trim(),
+      about: trimmedAbout,
+    };
+
     let result = await supabase
       .from('profiles')
-      .upsert(
-        {
-          id: input.id,
-          username: input.username.trim(),
-          display_name: input.display_name.trim(),
-          about: trimmedAbout,
-        },
-        { onConflict: 'id' }
-      )
+      .update(updatePayload)
+      .eq('id', input.id)
       .select(PROFILE_SELECT_FIELDS)
-      .single();
+      .maybeSingle();
 
     if (result.error && isMissingProfileColumnError(result.error)) {
       result = await supabase
         .from('profiles')
-        .upsert(
-          {
-            id: input.id,
-            username: input.username.trim(),
-            display_name: input.display_name.trim(),
-            about: trimmedAbout,
-          },
-          { onConflict: 'id' }
-        )
+        .update(updatePayload)
+        .eq('id', input.id)
         .select(LEGACY_PROFILE_SELECT_FIELDS)
+        .maybeSingle();
+    }
+
+    if (!result.error && !result.data) {
+      const insertPayload = {
+        id: input.id,
+        ...updatePayload,
+      };
+      result = await supabase
+        .from('profiles')
+        .insert(insertPayload)
+        .select(PROFILE_SELECT_FIELDS)
         .single();
+
+      if (result.error && isMissingProfileColumnError(result.error)) {
+        result = await supabase
+          .from('profiles')
+          .insert(insertPayload)
+          .select(LEGACY_PROFILE_SELECT_FIELDS)
+          .single();
+      }
     }
 
     const { data, error } = result;
