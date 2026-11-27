@@ -1,0 +1,2152 @@
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Ban,
+  Check,
+  CheckCheck,
+  Clock,
+  Copy,
+  Flag,
+  ImageOff,
+  ImagePlus,
+  Loader2,
+  MessageSquarePlus,
+  MoreVertical,
+  Pencil,
+  SendHorizontal,
+  Smile,
+  Trash2,
+  User,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import {
+  ALLOWED_IMAGE_ACCEPT,
+  MAX_IMAGE_SIZE_LABEL,
+  formatFileSize,
+  validateImageFile,
+} from '../lib/media';
+import { formatModerationDateTime } from '../lib/moderation';
+import type {
+  ActiveMuteInfo,
+  ChatMessageItem,
+  ConversationParticipantReceipt,
+  UserDirectoryItem,
+} from '../types/talko';
+import { EmojiPicker } from './EmojiPicker';
+import {
+  MessageReadersModal,
+  type MessageReaderEntry,
+} from './MessageReadersModal';
+import { PresenceDot } from './PresenceDot';
+import { TalkoLogo } from './TalkoLogo';
+import { UserAvatar } from './UserAvatar';
+import { VerifiedBadge } from './VerifiedBadge';
+
+interface PendingImageState {
+  file: File;
+  previewUrl: string;
+}
+
+interface LightboxImageState {
+  url: string;
+  caption?: string;
+}
+
+interface EditingMessageState {
+  id: string;
+  originalBody: string;
+  isImage: boolean;
+}
+
+interface MessageMenuState {
+  messageId: string;
+  x: number;
+  y: number;
+  trigger: 'context' | 'longpress' | 'button';
+  openedAt: number;
+}
+
+interface ChatWorkspaceProps {
+  mode: 'chat' | 'group';
+  hasTarget: boolean;
+  currentUserId?: string;
+  targetKey?: string | null;
+  targetTitle?: string;
+  targetSubtitle?: string;
+  targetAvatarUrl?: string | null;
+  targetIsOnline?: boolean;
+  targetIsVerified?: boolean;
+  verifiedBadgeUrl?: string | null;
+  activeMute?: ActiveMuteInfo | null;
+  typingText?: string | null;
+  messages: ChatMessageItem[];
+  messagesLoading?: boolean;
+  messagesError?: string | null;
+  sendError?: string | null;
+  sending?: boolean;
+  uploadingImage?: boolean;
+  participantsById?: Record<string, UserDirectoryItem>;
+  participantReceipts?: ConversationParticipantReceipt[];
+  onlineUserIds?: Set<string>;
+  onSendMessage: (text: string) => Promise<boolean>;
+  onSendImage?: (file: File, caption: string) => Promise<boolean>;
+  onEditMessage?: (
+    messageId: string,
+    newBody: string
+  ) => Promise<{ ok: boolean; error: string | null }>;
+  onDeleteMessage?: (
+    msg: ChatMessageItem
+  ) => Promise<{ ok: boolean; error: string | null }>;
+  onReportMessage?: (
+    msg: ChatMessageItem,
+    reason: string
+  ) => Promise<{ ok: boolean; error: string | null }>;
+  onTypingChange?: (isTyping: boolean) => void;
+  onOpenTargetProfile?: () => void;
+  onOpenMemberProfile?: (member: UserDirectoryItem) => void;
+  onBackMobile: () => void;
+  onOpenUsers?: () => void;
+}
+
+const ChatImageBubbleContent: React.FC<{
+  msg: ChatMessageItem;
+  isOutgoing: boolean;
+  onOpenLightbox: (img: LightboxImageState) => void;
+}> = ({ msg, isOutgoing, onOpenLightbox }) => {
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [msg.mediaUrl]);
+
+  if (!msg.mediaUrl) {
+    return (
+      <div
+        className={`w-52 sm:w-60 h-40 rounded-xl flex flex-col items-center justify-center gap-1.5 text-xs ${
+          isOutgoing
+            ? 'bg-blue-500/40 text-blue-50'
+            : 'bg-gray-100 dark:bg-gray-700/60 text-gray-500 dark:text-gray-300'
+        }`}
+      >
+        <Loader2 className="w-5 h-5 animate-spin" />
+        <span>Fotoğraf yükleniyor...</span>
+      </div>
+    );
+  }
+
+  if (imageFailed) {
+    return (
+      <div
+        className={`w-52 sm:w-60 h-32 rounded-xl flex flex-col items-center justify-center gap-1.5 text-xs px-3 text-center ${
+          isOutgoing
+            ? 'bg-blue-500/40 text-blue-50'
+            : 'bg-gray-100 dark:bg-gray-700/60 text-gray-500 dark:text-gray-300'
+        }`}
+      >
+        <ImageOff className="w-5 h-5" />
+        <span>Görsel şu anda görüntülenemedi.</span>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        onOpenLightbox({
+          url: msg.mediaUrl!,
+          caption: msg.body?.trim() || undefined,
+        })
+      }
+      aria-label="Görseli tam ekranda aç"
+      className="block rounded-xl overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white cursor-zoom-in"
+    >
+      <img
+        src={msg.mediaUrl}
+        alt={msg.body?.trim() || 'Sohbet görseli'}
+        loading="lazy"
+        draggable={false}
+        onError={() => setImageFailed(true)}
+        className="block max-w-[230px] sm:max-w-[280px] max-h-[300px] w-auto h-auto object-cover rounded-xl"
+      />
+    </button>
+  );
+};
+
+export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
+  mode,
+  hasTarget,
+  currentUserId,
+  targetKey = null,
+  targetTitle,
+  targetSubtitle,
+  targetAvatarUrl,
+  targetIsOnline = false,
+  targetIsVerified = false,
+  verifiedBadgeUrl = null,
+  activeMute = null,
+  typingText = null,
+  messages,
+  messagesLoading = false,
+  messagesError = null,
+  sendError = null,
+  sending = false,
+  uploadingImage = false,
+  participantsById,
+  participantReceipts = [],
+  onlineUserIds,
+  onSendMessage,
+  onSendImage,
+  onEditMessage,
+  onDeleteMessage,
+  onReportMessage,
+  onTypingChange,
+  onOpenTargetProfile,
+  onOpenMemberProfile,
+  onBackMobile,
+  onOpenUsers,
+}) => {
+  const [draft, setDraft] = useState('');
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [pendingImage, setPendingImage] = useState<PendingImageState | null>(
+    null
+  );
+  const [localMediaError, setLocalMediaError] = useState<string | null>(null);
+  const [localActionError, setLocalActionError] = useState<string | null>(null);
+  const [localActionSuccess, setLocalActionSuccess] = useState<string | null>(
+    null
+  );
+  const [lightboxImage, setLightboxImage] = useState<LightboxImageState | null>(
+    null
+  );
+  const [readersModalMessageId, setReadersModalMessageId] = useState<
+    string | null
+  >(null);
+  const [messageMenuState, setMessageMenuState] =
+    useState<MessageMenuState | null>(null);
+  const [copiedNotice, setCopiedNotice] = useState(false);
+  const [editingMessage, setEditingMessage] =
+    useState<EditingMessageState | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [deleteConfirmMsg, setDeleteConfirmMsg] =
+    useState<ChatMessageItem | null>(null);
+  const [deletingMessageId, setDeletingMessageId] = useState<string | null>(
+    null
+  );
+  const [reportTargetMsg, setReportTargetMsg] =
+    useState<ChatMessageItem | null>(null);
+  const [reportReason, setReportReason] = useState('');
+  const [submittingReport, setSubmittingReport] = useState(false);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const emojiButtonRef = useRef<HTMLButtonElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const actionMenuRef = useRef<HTMLDivElement | null>(null);
+  const pendingPreviewUrlRef = useRef<string | null>(null);
+  const editingMessageRef = useRef<EditingMessageState | null>(null);
+  const isTypingActiveRef = useRef(false);
+  const typingIdleTimerRef = useRef<number | null>(null);
+  const lastTypingEmitAtRef = useRef<number>(0);
+  const onTypingChangeRef = useRef(onTypingChange);
+  const longPressTimerRef = useRef<number | null>(null);
+  const touchOriginRef = useRef<{
+    x: number;
+    y: number;
+    messageId: string;
+  } | null>(null);
+  const suppressNextClickUntilRef = useRef<number>(0);
+  const lastTouchActivityAtRef = useRef<number>(0);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    editingMessageRef.current = editingMessage;
+  }, [editingMessage]);
+
+  useEffect(() => {
+    onTypingChangeRef.current = onTypingChange;
+  }, [onTypingChange]);
+
+  const stopTyping = useCallback(() => {
+    if (typingIdleTimerRef.current !== null) {
+      window.clearTimeout(typingIdleTimerRef.current);
+      typingIdleTimerRef.current = null;
+    }
+    if (isTypingActiveRef.current) {
+      isTypingActiveRef.current = false;
+      lastTypingEmitAtRef.current = 0;
+      onTypingChangeRef.current?.(false);
+    }
+  }, []);
+
+  const signalTyping = useCallback(
+    (nextDraft: string) => {
+      if (!hasTarget || nextDraft.trim().length === 0) {
+        stopTyping();
+        return;
+      }
+
+      const now = Date.now();
+      if (
+        !isTypingActiveRef.current ||
+        now - lastTypingEmitAtRef.current >= 2000
+      ) {
+        isTypingActiveRef.current = true;
+        lastTypingEmitAtRef.current = now;
+        onTypingChangeRef.current?.(true);
+      }
+
+      if (typingIdleTimerRef.current !== null) {
+        window.clearTimeout(typingIdleTimerRef.current);
+      }
+      typingIdleTimerRef.current = window.setTimeout(() => {
+        stopTyping();
+      }, 2500);
+    },
+    [hasTarget, stopTyping]
+  );
+
+  useEffect(() => {
+    pendingPreviewUrlRef.current = pendingImage?.previewUrl ?? null;
+  }, [pendingImage]);
+
+  const clearPendingImage = useCallback(() => {
+    setPendingImage((prev) => {
+      if (prev?.previewUrl) {
+        URL.revokeObjectURL(prev.previewUrl);
+      }
+      return null;
+    });
+  }, []);
+
+  const cancelLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    touchOriginRef.current = null;
+  }, []);
+
+  const closeMessageMenu = useCallback(() => {
+    setMessageMenuState(null);
+  }, []);
+
+  const openMessageMenu = useCallback(
+    (
+      messageId: string,
+      x: number,
+      y: number,
+      trigger: MessageMenuState['trigger']
+    ) => {
+      cancelLongPress();
+      try {
+        window.getSelection()?.removeAllRanges();
+      } catch {
+        // Ignore selection clearing errors
+      }
+      setEmojiOpen(false);
+      setMessageMenuState({
+        messageId,
+        x,
+        y,
+        trigger,
+        openedAt: Date.now(),
+      });
+    },
+    [cancelLongPress]
+  );
+
+  const handleCopyMessageBody = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      closeMessageMenu();
+
+      let copied = false;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(trimmed);
+          copied = true;
+        }
+      } catch {
+        copied = false;
+      }
+
+      if (!copied) {
+        try {
+          const helper = document.createElement('textarea');
+          helper.value = trimmed;
+          helper.setAttribute('readonly', '');
+          helper.className = 'fixed -left-[9999px] top-0 opacity-0';
+          document.body.appendChild(helper);
+          helper.select();
+          copied = document.execCommand('copy');
+          document.body.removeChild(helper);
+        } catch {
+          copied = false;
+        }
+      }
+
+      if (copied) {
+        setCopiedNotice(true);
+        if (copiedTimerRef.current !== null) {
+          window.clearTimeout(copiedTimerRef.current);
+        }
+        copiedTimerRef.current = window.setTimeout(() => {
+          setCopiedNotice(false);
+          copiedTimerRef.current = null;
+        }, 1800);
+      }
+    },
+    [closeMessageMenu]
+  );
+
+  useEffect(() => {
+    return () => {
+      stopTyping();
+      cancelLongPress();
+      if (copiedTimerRef.current !== null) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+      if (pendingPreviewUrlRef.current) {
+        URL.revokeObjectURL(pendingPreviewUrlRef.current);
+      }
+    };
+  }, [cancelLongPress, stopTyping]);
+
+  useEffect(() => {
+    stopTyping();
+    cancelLongPress();
+    setEmojiOpen(false);
+    setLocalMediaError(null);
+    setLocalActionError(null);
+    setLocalActionSuccess(null);
+    setReadersModalMessageId(null);
+    setMessageMenuState(null);
+    setDeleteConfirmMsg(null);
+    setReportTargetMsg(null);
+    setReportReason('');
+    setCopiedNotice(false);
+    if (editingMessageRef.current) {
+      setEditingMessage(null);
+      setDraft('');
+    }
+    clearPendingImage();
+  }, [
+    targetKey,
+    mode,
+    hasTarget,
+    cancelLongPress,
+    clearPendingImage,
+    stopTyping,
+  ]);
+
+  const isMuted = Boolean(activeMute);
+
+  useEffect(() => {
+    if (!isMuted) return;
+    stopTyping();
+    setEmojiOpen(false);
+    clearPendingImage();
+    if (editingMessageRef.current) {
+      setEditingMessage(null);
+      setDraft('');
+    }
+  }, [isMuted, clearPendingImage, stopTyping]);
+
+  useEffect(() => {
+    if (!editingMessage) return;
+    const currentMsg = messages.find((m) => m.id === editingMessage.id);
+    if (!currentMsg || currentMsg.deletedAt) {
+      setEditingMessage(null);
+      setDraft('');
+    }
+  }, [editingMessage, messages]);
+
+  useEffect(() => {
+    if (!messageMenuState) return;
+    const currentMsg = messages.find((m) => m.id === messageMenuState.messageId);
+    if (!currentMsg || currentMsg.deletedAt) {
+      setMessageMenuState(null);
+    }
+  }, [messageMenuState, messages]);
+
+  useEffect(() => {
+    if (!messageMenuState) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMessageMenuState(null);
+      }
+    };
+    const handleResize = () => {
+      setMessageMenuState(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [messageMenuState]);
+
+  useLayoutEffect(() => {
+    const el = actionMenuRef.current;
+    if (!el || !messageMenuState) return;
+
+    if (window.innerWidth < 640) {
+      el.style.left = '';
+      el.style.top = '';
+      return;
+    }
+
+    const padding = 12;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let left = messageMenuState.x;
+    let top = messageMenuState.y;
+
+    if (left + rect.width > vw - padding) {
+      left = messageMenuState.x - rect.width;
+    }
+    if (left < padding) {
+      left = padding;
+    }
+    if (left + rect.width > vw - padding) {
+      left = Math.max(padding, vw - rect.width - padding);
+    }
+
+    if (top + rect.height > vh - padding) {
+      top = messageMenuState.y - rect.height;
+    }
+    if (top < padding) {
+      top = padding;
+    }
+    if (top + rect.height > vh - padding) {
+      top = Math.max(padding, vh - rect.height - padding);
+    }
+
+    el.style.left = `${Math.round(left)}px`;
+    el.style.top = `${Math.round(top)}px`;
+  }, [messageMenuState]);
+
+  useEffect(() => {
+    if (!deleteConfirmMsg) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !deletingMessageId) {
+        setDeleteConfirmMsg(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [deleteConfirmMsg, deletingMessageId]);
+
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLightboxImage(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [lightboxImage]);
+
+  const adjustTextareaHeight = useCallback(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = Math.min(Math.max(el.scrollHeight, 44), 128);
+    el.style.height = `${nextHeight}px`;
+  }, []);
+
+  useEffect(() => {
+    adjustTextareaHeight();
+  }, [draft, adjustTextareaHeight]);
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [messages.length]);
+
+  const handleInsertEmoji = useCallback(
+    (emoji: string) => {
+      const textarea = textareaRef.current;
+      if (!textarea) {
+        const nextVal = `${draft}${emoji}`;
+        setDraft(nextVal);
+        signalTyping(nextVal);
+        return;
+      }
+
+      const start = textarea.selectionStart ?? draft.length;
+      const end = textarea.selectionEnd ?? draft.length;
+      const nextValue = `${draft.slice(0, start)}${emoji}${draft.slice(end)}`;
+      const nextCursor = start + emoji.length;
+
+      setDraft(nextValue);
+      signalTyping(nextValue);
+
+      requestAnimationFrame(() => {
+        textarea.focus();
+        textarea.setSelectionRange(nextCursor, nextCursor);
+      });
+    },
+    [draft, signalTyping]
+  );
+
+  const handlePickImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setLocalMediaError(null);
+    const validation = validateImageFile(file);
+    if (!validation.valid) {
+      setLocalMediaError(
+        validation.error || 'Seçilen dosya geçerli bir görsel değil.'
+      );
+      return;
+    }
+
+    const previewUrl = URL.createObjectURL(file);
+    setPendingImage((prev) => {
+      if (prev?.previewUrl) {
+        URL.revokeObjectURL(prev.previewUrl);
+      }
+      return { file, previewUrl };
+    });
+    setEmojiOpen(false);
+  };
+
+  const handleSendPendingImage = useCallback(async () => {
+    if (!hasTarget || !pendingImage || !onSendImage || uploadingImage) return;
+
+    stopTyping();
+    setLocalMediaError(null);
+    const captionToSend = draft.trim();
+    const fileToSend = pendingImage.file;
+
+    const ok = await onSendImage(fileToSend, captionToSend);
+    if (ok) {
+      clearPendingImage();
+      setDraft('');
+      requestAnimationFrame(() => {
+        if (textareaRef.current) {
+          textareaRef.current.style.height = '44px';
+        }
+      });
+    }
+  }, [
+    clearPendingImage,
+    draft,
+    hasTarget,
+    onSendImage,
+    pendingImage,
+    stopTyping,
+    uploadingImage,
+  ]);
+
+  const handleCancelEdit = useCallback(() => {
+    stopTyping();
+    setEditingMessage(null);
+    setLocalActionError(null);
+    setDraft('');
+    requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.style.height = '44px';
+      }
+    });
+  }, [stopTyping]);
+
+  const handleStartEdit = useCallback(
+    (msg: ChatMessageItem) => {
+      setMessageMenuState(null);
+      clearPendingImage();
+      setLocalMediaError(null);
+      setLocalActionError(null);
+      setEmojiOpen(false);
+
+      const isImage =
+        msg.messageType === 'image' ||
+        Boolean(msg.mediaPath) ||
+        Boolean(msg.mediaUrl);
+      const initialBody = msg.body ?? '';
+
+      setEditingMessage({
+        id: msg.id,
+        originalBody: initialBody,
+        isImage,
+      });
+      setDraft(initialBody);
+
+      requestAnimationFrame(() => {
+        const textarea = textareaRef.current;
+        if (textarea) {
+          textarea.focus();
+          textarea.setSelectionRange(initialBody.length, initialBody.length);
+        }
+      });
+    },
+    [clearPendingImage]
+  );
+
+  const handleSaveEdit = useCallback(async () => {
+    if (!editingMessage || !onEditMessage || savingEdit) return;
+
+    const trimmed = draft.trim();
+    if (!editingMessage.isImage && trimmed.length === 0) {
+      setLocalActionError('Mesaj boş olamaz.');
+      return;
+    }
+
+    if (trimmed === editingMessage.originalBody) {
+      handleCancelEdit();
+      return;
+    }
+
+    stopTyping();
+    setEmojiOpen(false);
+    setSavingEdit(true);
+    setLocalActionError(null);
+
+    const res = await onEditMessage(editingMessage.id, trimmed);
+    setSavingEdit(false);
+
+    if (res.ok) {
+      handleCancelEdit();
+      return;
+    }
+
+    setLocalActionError(res.error || 'Mesaj düzenlenemedi.');
+  }, [
+    draft,
+    editingMessage,
+    handleCancelEdit,
+    onEditMessage,
+    savingEdit,
+    stopTyping,
+  ]);
+
+  const handleConfirmDelete = useCallback(async () => {
+    if (!deleteConfirmMsg || !onDeleteMessage || deletingMessageId) return;
+    const target = deleteConfirmMsg;
+
+    setDeletingMessageId(target.id);
+    setLocalActionError(null);
+
+    const res = await onDeleteMessage(target);
+    setDeletingMessageId(null);
+    setDeleteConfirmMsg(null);
+
+    if (!res.ok) {
+      setLocalActionError(res.error || 'Mesaj herkesten silinemedi.');
+      return;
+    }
+
+    if (editingMessage?.id === target.id) {
+      handleCancelEdit();
+    }
+    if (lightboxImage && target.mediaUrl && lightboxImage.url === target.mediaUrl) {
+      setLightboxImage(null);
+    }
+  }, [
+    deleteConfirmMsg,
+    deletingMessageId,
+    editingMessage?.id,
+    handleCancelEdit,
+    lightboxImage,
+    onDeleteMessage,
+  ]);
+
+  const handleConfirmReport = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!reportTargetMsg || !onReportMessage || submittingReport) return;
+      const trimmedReason = reportReason.trim();
+      if (!trimmedReason) {
+        setLocalActionError('Lütfen inceleme nedenini yazın.');
+        return;
+      }
+
+      setSubmittingReport(true);
+      setLocalActionError(null);
+      setLocalActionSuccess(null);
+
+      const res = await onReportMessage(reportTargetMsg, trimmedReason);
+      setSubmittingReport(false);
+
+      if (!res.ok) {
+        setLocalActionError(res.error || 'Mesaj incelemeye gönderilemedi.');
+        return;
+      }
+
+      setReportTargetMsg(null);
+      setReportReason('');
+      setLocalActionSuccess('Mesaj moderasyon incelemesine gönderildi.');
+    },
+    [onReportMessage, reportReason, reportTargetMsg, submittingReport]
+  );
+
+  const handleSubmit = useCallback(
+    async (e?: React.FormEvent) => {
+      if (e) e.preventDefault();
+      if (!hasTarget || isMuted || sending || uploadingImage || savingEdit) {
+        return;
+      }
+
+      if (editingMessage) {
+        await handleSaveEdit();
+        return;
+      }
+
+      if (pendingImage && onSendImage) {
+        await handleSendPendingImage();
+        return;
+      }
+
+      const trimmed = draft.trim();
+      if (!trimmed) return;
+
+      stopTyping();
+      setEmojiOpen(false);
+      setDraft('');
+      requestAnimationFrame(() => {
+        if (textareaRef.current) {
+          textareaRef.current.style.height = '44px';
+        }
+      });
+
+      const ok = await onSendMessage(trimmed);
+      if (!ok) {
+        setDraft(trimmed);
+      }
+    },
+    [
+      draft,
+      editingMessage,
+      handleSaveEdit,
+      handleSendPendingImage,
+      hasTarget,
+      isMuted,
+      onSendImage,
+      onSendMessage,
+      pendingImage,
+      savingEdit,
+      sending,
+      stopTyping,
+      uploadingImage,
+    ]
+  );
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Escape' && editingMessage) {
+      e.preventDefault();
+      handleCancelEdit();
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void handleSubmit();
+    }
+  };
+
+  const otherParticipantReceipts = useMemo(
+    () =>
+      participantReceipts.filter((r) =>
+        currentUserId ? r.userId !== currentUserId : true
+      ),
+    [participantReceipts, currentUserId]
+  );
+
+  const activeReadersModalData = useMemo(() => {
+    if (!readersModalMessageId || mode !== 'group') {
+      return { open: false, readers: [] as MessageReaderEntry[] };
+    }
+    const targetMsg = messages.find((m) => m.id === readersModalMessageId);
+    if (!targetMsg?.createdAt) {
+      return { open: false, readers: [] as MessageReaderEntry[] };
+    }
+    const msgMs = new Date(targetMsg.createdAt).getTime();
+    if (Number.isNaN(msgMs)) {
+      return { open: false, readers: [] as MessageReaderEntry[] };
+    }
+    const readers: MessageReaderEntry[] = otherParticipantReceipts
+      .filter((r) => {
+        if (!r.lastReadAt) return false;
+        const readMs = new Date(r.lastReadAt).getTime();
+        return !Number.isNaN(readMs) && readMs >= msgMs;
+      })
+      .map((r) => ({
+        userId: r.userId,
+        user: participantsById?.[r.userId],
+        readAt: r.lastReadAt,
+      }))
+      .sort((a, b) => {
+        const nameA = a.user?.displayName || '';
+        const nameB = b.user?.displayName || '';
+        return nameA.localeCompare(nameB, 'tr-TR');
+      });
+
+    return { open: true, readers };
+  }, [
+    messages,
+    mode,
+    otherParticipantReceipts,
+    participantsById,
+    readersModalMessageId,
+  ]);
+
+  const getMessagePermissions = useCallback(
+    (msg: ChatMessageItem) => {
+      const isOutgoing = msg.direction === 'outgoing';
+      const isDeleted = Boolean(msg.deletedAt);
+      const isPersisted =
+        !isDeleted &&
+        msg.status !== 'sending' &&
+        msg.status !== 'failed' &&
+        !msg.id.startsWith('temp-');
+
+      const hasCopyableText = Boolean(msg.body && msg.body.trim().length > 0);
+      const groupSender =
+        mode === 'group' && !isOutgoing && msg.senderId
+          ? participantsById?.[msg.senderId]
+          : undefined;
+
+      const canEdit =
+        !isMuted && isPersisted && isOutgoing && Boolean(onEditMessage);
+      const canDelete = isPersisted && isOutgoing && Boolean(onDeleteMessage);
+      const canCopy = isPersisted && hasCopyableText;
+      const canReport =
+        isPersisted && !isOutgoing && Boolean(onReportMessage);
+      const canViewProfile =
+        isPersisted &&
+        !isOutgoing &&
+        Boolean(
+          (mode === 'group' && groupSender && onOpenMemberProfile) ||
+            (mode === 'chat' && onOpenTargetProfile)
+        );
+
+      return {
+        isOutgoing,
+        isDeleted,
+        groupSender,
+        canEdit,
+        canDelete,
+        canCopy,
+        canReport,
+        canViewProfile,
+        canOpenMenu:
+          canEdit || canDelete || canCopy || canReport || canViewProfile,
+      };
+    },
+    [
+      isMuted,
+      mode,
+      onDeleteMessage,
+      onEditMessage,
+      onOpenMemberProfile,
+      onOpenTargetProfile,
+      onReportMessage,
+      participantsById,
+    ]
+  );
+
+  const activeMenuContext = useMemo(() => {
+    if (!messageMenuState) return null;
+    const msg = messages.find((m) => m.id === messageMenuState.messageId);
+    if (!msg) return null;
+    const perms = getMessagePermissions(msg);
+    if (!perms.canOpenMenu) return null;
+    return {
+      msg,
+      state: messageMenuState,
+      ...perms,
+    };
+  }, [getMessagePermissions, messageMenuState, messages]);
+
+  if (!hasTarget) {
+    return (
+      <div className="flex-1 h-full flex flex-col items-center justify-center p-6 bg-slate-50 dark:bg-gray-950 text-center transition-colors">
+        <div className="max-w-xs space-y-3">
+          <div className="inline-flex justify-center">
+            <TalkoLogo size={48} showWordmark={false} />
+          </div>
+          <h2 className="font-display text-lg font-bold text-gray-900 dark:text-white">
+            Talko Sohbet
+          </h2>
+          <p className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+            Konuşmaya devam etmek için soldan bir sohbet seçin veya Kullanıcılar
+            sekmesinden yeni bir sohbet başlatın.
+          </p>
+          {onOpenUsers && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={onOpenUsers}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <MessageSquarePlus className="w-4 h-4" />
+                <span>Kullanıcı Bul</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const resolvedTitle =
+    targetTitle ?? (mode === 'group' ? 'Grup Sohbeti' : 'Sohbet');
+  const resolvedSubtitle =
+    targetSubtitle ?? (mode === 'group' ? 'Grup konuşması' : undefined);
+  const combinedError = localActionError || localMediaError || sendError;
+  const canSaveEdit = Boolean(
+    !isMuted &&
+      editingMessage &&
+      !savingEdit &&
+      (editingMessage.isImage || Boolean(draft.trim()))
+  );
+  const canSend =
+    !isMuted &&
+    !sending &&
+    !uploadingImage &&
+    !savingEdit &&
+    (Boolean(pendingImage) || Boolean(draft.trim()));
+  const canOpenProfile = Boolean(onOpenTargetProfile);
+
+  return (
+    <div className="flex flex-col h-full min-h-0 min-w-0 bg-slate-50 dark:bg-gray-950 transition-colors">
+      {/* Classic Talko Chat Header */}
+      <header className="h-14 shrink-0 px-3 sm:px-4 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between gap-2 shadow-2xs min-w-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={onBackMobile}
+            aria-label="Geri dön"
+            className="md:hidden min-w-[44px] min-h-[44px] -ml-2 flex items-center justify-center rounded-full text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+
+          {canOpenProfile ? (
+            <button
+              type="button"
+              onClick={onOpenTargetProfile}
+              aria-label={
+                mode === 'group'
+                  ? `${resolvedTitle} grup bilgilerini aç`
+                  : `${resolvedTitle} profil kartını aç`
+              }
+              className="flex items-center gap-3 min-w-0 flex-1 text-left rounded-xl py-1 px-1.5 -ml-1.5 hover:bg-gray-100/80 dark:hover:bg-gray-800/70 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
+            >
+              <div className="relative shrink-0">
+                <div
+                  className={`w-10 h-10 bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center overflow-hidden ${
+                    mode === 'group' ? 'rounded-xl' : 'rounded-full'
+                  }`}
+                >
+                  <UserAvatar
+                    src={targetAvatarUrl}
+                    alt={resolvedTitle}
+                    isGroup={mode === 'group'}
+                    iconClassName="w-5 h-5"
+                    iconStrokeWidth={1.85}
+                  />
+                </div>
+                {mode === 'chat' && (
+                  <PresenceDot
+                    isOnline={targetIsOnline}
+                    size="xs"
+                    className="absolute -bottom-0.5 -right-0.5"
+                  />
+                )}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h2 className="font-semibold text-sm sm:text-base text-gray-900 dark:text-white leading-tight truncate">
+                    {resolvedTitle}
+                  </h2>
+                  {mode === 'chat' && (
+                    <VerifiedBadge
+                      isVerified={targetIsVerified}
+                      badgeUrl={verifiedBadgeUrl}
+                      size="sm"
+                    />
+                  )}
+                </div>
+                {typingText ? (
+                  <p className="text-xs text-[#0066FF] dark:text-blue-400 font-medium truncate">
+                    {typingText}
+                  </p>
+                ) : resolvedSubtitle ? (
+                  <p
+                    className={`text-xs font-medium truncate ${
+                      mode === 'chat'
+                        ? targetIsOnline
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-gray-500 dark:text-gray-400'
+                        : 'text-[#0066FF] dark:text-blue-400'
+                    }`}
+                  >
+                    {resolvedSubtitle}
+                  </p>
+                ) : null}
+              </div>
+            </button>
+          ) : (
+            <div className="flex items-center gap-3 min-w-0 flex-1">
+              <div className="relative shrink-0">
+                <div
+                  className={`w-10 h-10 bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center overflow-hidden ${
+                    mode === 'group' ? 'rounded-xl' : 'rounded-full'
+                  }`}
+                >
+                  <UserAvatar
+                    src={targetAvatarUrl}
+                    alt={resolvedTitle}
+                    isGroup={mode === 'group'}
+                    iconClassName="w-5 h-5"
+                    iconStrokeWidth={1.85}
+                  />
+                </div>
+                {mode === 'chat' && (
+                  <PresenceDot
+                    isOnline={targetIsOnline}
+                    size="xs"
+                    className="absolute -bottom-0.5 -right-0.5"
+                  />
+                )}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <h2 className="font-semibold text-sm sm:text-base text-gray-900 dark:text-white leading-tight truncate">
+                    {resolvedTitle}
+                  </h2>
+                  {mode === 'chat' && (
+                    <VerifiedBadge
+                      isVerified={targetIsVerified}
+                      badgeUrl={verifiedBadgeUrl}
+                      size="sm"
+                    />
+                  )}
+                </div>
+                {typingText ? (
+                  <p className="text-xs text-[#0066FF] dark:text-blue-400 font-medium truncate">
+                    {typingText}
+                  </p>
+                ) : resolvedSubtitle ? (
+                  <p
+                    className={`text-xs font-medium truncate ${
+                      mode === 'chat'
+                        ? targetIsOnline
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-gray-500 dark:text-gray-400'
+                        : 'text-[#0066FF] dark:text-blue-400'
+                    }`}
+                  >
+                    {resolvedSubtitle}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* Scrollable Message Viewport */}
+      <div
+        onScroll={() => {
+          cancelLongPress();
+          if (
+            messageMenuState &&
+            messageMenuState.trigger !== 'longpress' &&
+            Date.now() - messageMenuState.openedAt > 200
+          ) {
+            closeMessageMenu();
+          }
+        }}
+        className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden talko-scroll p-4 flex flex-col"
+      >
+        {copiedNotice && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 px-3.5 py-2 rounded-full bg-gray-900/90 dark:bg-gray-800/95 text-white text-xs font-medium shadow-lg pointer-events-none"
+          >
+            Mesaj kopyalandı
+          </div>
+        )}
+
+        <div className="w-full max-w-3xl mx-auto flex-1 flex flex-col gap-3 min-w-0">
+          {messagesLoading ? (
+            <div className="flex-1 flex flex-col items-center justify-center gap-2 py-8 text-gray-500 dark:text-gray-400">
+              <Loader2 className="w-5 h-5 animate-spin text-[#0066FF] dark:text-blue-400" />
+              <span className="text-xs">Mesajlar yükleniyor...</span>
+            </div>
+          ) : messagesError ? (
+            <div className="rounded-2xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3.5 flex items-start gap-2.5 text-xs text-red-700 dark:text-red-300">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{messagesError}</span>
+            </div>
+          ) : messages.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center py-8">
+              <p className="text-sm text-gray-400 dark:text-gray-500 text-center max-w-xs">
+                Sohbet başlatmak için aşağıdan mesaj yazın veya fotoğraf
+                gönderin.
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2.5 min-w-0">
+              {messages.map((msg) => {
+                const {
+                  isOutgoing,
+                  isDeleted,
+                  groupSender,
+                  canOpenMenu: canOpenMessageMenu,
+                } = getMessagePermissions(msg);
+                const isEdited = Boolean(msg.editedAt) && !isDeleted;
+                const isImageMessage =
+                  !isDeleted &&
+                  (msg.messageType === 'image' ||
+                    Boolean(msg.mediaPath) ||
+                    Boolean(msg.mediaUrl));
+                const hasCaption = !isDeleted && Boolean(msg.body && msg.body.trim());
+                const showGroupSenderHeader = mode === 'group' && !isOutgoing;
+                const senderLabel =
+                  groupSender?.displayName ||
+                  (groupSender?.username ? `@${groupSender.username}` : 'Grup Üyesi');
+                const isMenuOpen = messageMenuState?.messageId === msg.id;
+
+                const hoverMenuButton = canOpenMessageMenu ? (
+                  <div
+                    className={`hidden sm:flex self-center shrink-0 transition-opacity ${
+                      isMenuOpen
+                        ? 'opacity-100'
+                        : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (isMenuOpen) {
+                          closeMessageMenu();
+                          return;
+                        }
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        openMessageMenu(
+                          msg.id,
+                          isOutgoing ? rect.left : rect.right,
+                          rect.bottom + 6,
+                          'button'
+                        );
+                      }}
+                      aria-label="Mesaj seçenekleri"
+                      aria-expanded={isMenuOpen}
+                      aria-haspopup="menu"
+                      className={`min-w-[32px] min-h-[32px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                        isMenuOpen
+                          ? 'bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-white'
+                          : 'text-gray-400 hover:text-gray-700 dark:text-gray-500 dark:hover:text-gray-200 hover:bg-gray-200/70 dark:hover:bg-gray-800'
+                      }`}
+                    >
+                      <MoreVertical className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : null;
+
+                return (
+                  <div
+                    key={msg.id}
+                    className={`group flex w-full min-w-0 items-end gap-2 ${
+                      isOutgoing ? 'justify-end' : 'justify-start'
+                    }`}
+                  >
+                    {showGroupSenderHeader && (
+                      <button
+                        type="button"
+                        disabled={!groupSender || !onOpenMemberProfile}
+                        onClick={() => {
+                          if (groupSender && onOpenMemberProfile) {
+                            onOpenMemberProfile(groupSender);
+                          }
+                        }}
+                        aria-label={
+                          groupSender
+                            ? `${senderLabel} profil kartını aç`
+                            : senderLabel
+                        }
+                        className={`w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center shrink-0 overflow-hidden mb-0.5 ${
+                          groupSender && onOpenMemberProfile
+                            ? 'cursor-pointer hover:ring-2 hover:ring-[#0066FF]/50'
+                            : 'cursor-default'
+                        }`}
+                      >
+                        <UserAvatar
+                          src={groupSender?.avatarUrl}
+                          alt={senderLabel}
+                          iconClassName="w-3.5 h-3.5"
+                        />
+                      </button>
+                    )}
+
+                    {isOutgoing && hoverMenuButton}
+
+                    <div
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (!canOpenMessageMenu) return;
+
+                        const now = Date.now();
+                        const isTouchContext =
+                          touchOriginRef.current?.messageId === msg.id ||
+                          now - lastTouchActivityAtRef.current < 700;
+
+                        if (isTouchContext) {
+                          if (messageMenuState?.messageId !== msg.id) {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            suppressNextClickUntilRef.current = now + 450;
+                            openMessageMenu(
+                              msg.id,
+                              e.clientX || rect.left + rect.width / 2,
+                              e.clientY || rect.top + rect.height / 2,
+                              'longpress'
+                            );
+                          }
+                          return;
+                        }
+
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        openMessageMenu(
+                          msg.id,
+                          e.clientX || rect.left + rect.width / 2,
+                          e.clientY || rect.top + rect.height / 2,
+                          'context'
+                        );
+                      }}
+                      onTouchStart={(e) => {
+                        if (!canOpenMessageMenu || e.touches.length !== 1) {
+                          cancelLongPress();
+                          return;
+                        }
+                        const touch = e.touches[0];
+                        const startX = touch.clientX;
+                        const startY = touch.clientY;
+                        lastTouchActivityAtRef.current = Date.now();
+                        cancelLongPress();
+                        touchOriginRef.current = {
+                          x: startX,
+                          y: startY,
+                          messageId: msg.id,
+                        };
+                        longPressTimerRef.current = window.setTimeout(() => {
+                          longPressTimerRef.current = null;
+                          touchOriginRef.current = null;
+                          lastTouchActivityAtRef.current = Date.now();
+                          suppressNextClickUntilRef.current = Date.now() + 450;
+                          openMessageMenu(msg.id, startX, startY, 'longpress');
+                        }, 450);
+                      }}
+                      onTouchMove={(e) => {
+                        lastTouchActivityAtRef.current = Date.now();
+                        if (!touchOriginRef.current || e.touches.length !== 1) {
+                          cancelLongPress();
+                          return;
+                        }
+                        const touch = e.touches[0];
+                        const dx = touch.clientX - touchOriginRef.current.x;
+                        const dy = touch.clientY - touchOriginRef.current.y;
+                        if (Math.hypot(dx, dy) > 10) {
+                          cancelLongPress();
+                        }
+                      }}
+                      onTouchEnd={() => {
+                        lastTouchActivityAtRef.current = Date.now();
+                        cancelLongPress();
+                      }}
+                      onTouchCancel={() => {
+                        lastTouchActivityAtRef.current = Date.now();
+                        cancelLongPress();
+                      }}
+                      onClickCapture={(e) => {
+                        if (Date.now() < suppressNextClickUntilRef.current) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                        }
+                      }}
+                      className={`talko-message-surface max-w-[78%] md:max-w-[65%] min-w-0 rounded-2xl shadow-sm transition-transform ${
+                        isMenuOpen ? 'scale-[0.985]' : ''
+                      } ${isImageMessage ? 'p-1.5' : 'px-4 py-2.5'} ${
+                        isDeleted
+                          ? isOutgoing
+                            ? 'rounded-br-sm bg-blue-500/75 dark:bg-blue-900/50 text-blue-50/95 border border-blue-400/40 dark:border-blue-700/60'
+                            : 'rounded-bl-sm bg-white/80 dark:bg-gray-800/80 text-gray-500 dark:text-gray-400 border border-dashed border-gray-300 dark:border-gray-700'
+                          : isOutgoing
+                            ? 'rounded-br-sm bg-[#0066FF] text-white'
+                            : 'rounded-bl-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border border-gray-200/80 dark:border-gray-700'
+                      }`}
+                    >
+                      {showGroupSenderHeader && (
+                        <div
+                          className={`flex items-center gap-1 text-[11px] font-semibold text-[#0066FF] dark:text-blue-400 mb-0.5 min-w-0 ${
+                            isImageMessage ? 'px-1.5 pt-0.5' : ''
+                          }`}
+                        >
+                          <span className="truncate">{senderLabel}</span>
+                          <VerifiedBadge
+                            isVerified={groupSender?.isVerified}
+                            badgeUrl={verifiedBadgeUrl}
+                            size="xs"
+                          />
+                        </div>
+                      )}
+
+                      {isDeleted ? (
+                        <div className="flex items-center gap-1.5 text-[14px] italic leading-relaxed">
+                          <Ban className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                          <span>Bu mesaj silindi</span>
+                        </div>
+                      ) : (
+                        <>
+                          {isImageMessage && (
+                            <ChatImageBubbleContent
+                              msg={msg}
+                              isOutgoing={isOutgoing}
+                              onOpenLightbox={setLightboxImage}
+                            />
+                          )}
+
+                          {hasCaption && (
+                            <p
+                              dir="auto"
+                              className={`text-[15px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+                                isImageMessage ? 'px-2 pt-2' : ''
+                              }`}
+                            >
+                              {msg.body}
+                            </p>
+                          )}
+                        </>
+                      )}
+
+                      <div
+                        className={`mt-1 flex items-center justify-end gap-1.5 text-[10px] tabular-nums select-none ${
+                          isImageMessage ? 'px-1.5 pb-0.5' : ''
+                        } ${
+                          isOutgoing
+                            ? 'text-blue-100'
+                            : 'text-gray-400 dark:text-gray-400'
+                        }`}
+                      >
+                        {isEdited && (
+                          <span className="italic opacity-85">Düzenlendi</span>
+                        )}
+                        <span>{msg.timestamp}</span>
+                        {isOutgoing &&
+                          !isDeleted &&
+                          (msg.status === 'sending' ||
+                            msg.id.startsWith('temp-')) && (
+                            <Clock
+                              className="w-3 h-3 shrink-0 opacity-85"
+                              aria-label="Gönderiliyor"
+                            />
+                          )}
+                        {isOutgoing && !isDeleted && msg.status === 'failed' && (
+                          <AlertCircle
+                            className="w-3 h-3 shrink-0 text-red-200"
+                            aria-label="Gönderilemedi"
+                          />
+                        )}
+                        {isOutgoing &&
+                          !isDeleted &&
+                          msg.status !== 'sending' &&
+                          msg.status !== 'failed' &&
+                          !msg.id.startsWith('temp-') &&
+                          (() => {
+                            const msgMs = msg.createdAt
+                              ? new Date(msg.createdAt).getTime()
+                              : Number.NaN;
+                            const hasValidTime = !Number.isNaN(msgMs);
+
+                            const readCount = hasValidTime
+                              ? otherParticipantReceipts.filter((r) => {
+                                  if (!r.lastReadAt) return false;
+                                  const ms = new Date(r.lastReadAt).getTime();
+                                  return !Number.isNaN(ms) && ms >= msgMs;
+                                }).length
+                              : 0;
+
+                            const deliveredCount = hasValidTime
+                              ? otherParticipantReceipts.filter((r) => {
+                                  if (!r.lastDeliveredAt) return false;
+                                  const ms = new Date(
+                                    r.lastDeliveredAt
+                                  ).getTime();
+                                  return !Number.isNaN(ms) && ms >= msgMs;
+                                }).length
+                              : 0;
+
+                            if (readCount > 0) {
+                              if (mode === 'group') {
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setReadersModalMessageId(msg.id)
+                                    }
+                                    aria-label={`${readCount} kişi okudu, listeyi aç`}
+                                    title={`${readCount} kişi okudu`}
+                                    className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 bg-white/95 dark:bg-gray-900/95 text-[#0066FF] dark:text-blue-400 shadow-2xs hover:bg-white dark:hover:bg-gray-900 transition-colors cursor-pointer"
+                                  >
+                                    <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                                    <span className="text-[10px] font-semibold leading-none">
+                                      {readCount}
+                                    </span>
+                                  </button>
+                                );
+                              }
+
+                              return (
+                                <span
+                                  aria-label="Okundu"
+                                  title="Okundu"
+                                  className="inline-flex items-center rounded-full px-1 py-0.5 bg-white/95 dark:bg-gray-900/95 text-[#0066FF] dark:text-blue-400 shadow-2xs"
+                                >
+                                  <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                                </span>
+                              );
+                            }
+
+                            if (deliveredCount > 0) {
+                              return (
+                                <span
+                                  aria-label="Teslim edildi"
+                                  title="Teslim edildi"
+                                  className="inline-flex items-center rounded-full px-1 py-0.5 bg-white/95 dark:bg-gray-900/95 text-gray-500 dark:text-gray-400 shadow-2xs"
+                                >
+                                  <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                                </span>
+                              );
+                            }
+
+                            return (
+                              <span
+                                aria-label="Gönderildi"
+                                title="Gönderildi"
+                                className="inline-flex items-center rounded-full px-1 py-0.5 bg-white/95 dark:bg-gray-900/95 text-gray-500 dark:text-gray-400 shadow-2xs"
+                              >
+                                <Check className="w-3.5 h-3.5 shrink-0" />
+                              </span>
+                            );
+                          })()}
+                      </div>
+                    </div>
+
+                    {!isOutgoing && hoverMenuButton}
+                  </div>
+                );
+              })}
+              <div ref={scrollEndRef} />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Classic Talko Auto-Expanding Composer with Emoji & Media Picker */}
+      <footer className="shrink-0 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 transition-colors">
+        {activeMute && (
+          <div
+            role="status"
+            className="w-full max-w-3xl mx-auto mb-2.5 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-950/35 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200"
+          >
+            <VolumeX className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-semibold">
+                Hesabınız geçici olarak susturuldu. Mesaj gönderemezsiniz.
+              </p>
+              <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90 break-words">
+                Neden: {activeMute.reason} •{' '}
+                {activeMute.isPermanent
+                  ? 'Süre: Süresiz'
+                  : `Bitiş: ${formatModerationDateTime(activeMute.expiresAt)}`}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {localActionSuccess && (
+          <div
+            role="status"
+            className="w-full max-w-3xl mx-auto mb-2.5 rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50 dark:bg-blue-950/30 px-3 py-2 flex items-center justify-between gap-2 text-xs text-[#0066FF] dark:text-blue-300"
+          >
+            <span>{localActionSuccess}</span>
+            <button
+              type="button"
+              onClick={() => setLocalActionSuccess(null)}
+              aria-label="Bildirimi kapat"
+              className="text-blue-500 hover:text-blue-700 cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {combinedError && (
+          <div
+            role="alert"
+            className="w-full max-w-3xl mx-auto mb-2.5 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 px-3 py-2 flex items-start justify-between gap-2 text-xs text-red-700 dark:text-red-300"
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span className="break-words">{combinedError}</span>
+            </div>
+            {(localActionError || localMediaError) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLocalActionError(null);
+                  setLocalMediaError(null);
+                }}
+                aria-label="Hatayı kapat"
+                className="text-red-500 hover:text-red-700 dark:hover:text-red-200 cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Active Message Edit Banner */}
+        {editingMessage && (
+          <div className="w-full max-w-3xl mx-auto mb-2.5 rounded-2xl border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 px-3 py-2 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-[#0066FF]/15 text-[#0066FF] dark:text-blue-400 flex items-center justify-center shrink-0">
+                <Pencil className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#0066FF] dark:text-blue-300">
+                  {editingMessage.isImage
+                    ? 'Fotoğraf açıklaması düzenleniyor'
+                    : 'Mesaj düzenleniyor'}
+                </p>
+                <p
+                  dir="auto"
+                  className="text-xs text-gray-600 dark:text-gray-300 truncate"
+                >
+                  {editingMessage.originalBody || 'Açıklama ekle'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={savingEdit}
+              onClick={handleCancelEdit}
+              aria-label="Düzenlemeyi iptal et"
+              className="min-w-[32px] min-h-[32px] rounded-full flex items-center justify-center text-gray-500 hover:text-gray-800 dark:text-gray-400 dark:hover:text-gray-200 hover:bg-blue-100/70 dark:hover:bg-blue-900/40 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Pre-send Image Preview Panel */}
+        {pendingImage && (
+          <div className="w-full max-w-3xl mx-auto mb-2.5 rounded-2xl border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/70 dark:bg-blue-950/30 p-2.5">
+            <div className="flex items-center gap-3 min-w-0">
+              <img
+                src={pendingImage.previewUrl}
+                alt="Seçilen görsel önizlemesi"
+                className="w-16 h-16 rounded-xl object-cover shrink-0 border border-white dark:border-gray-800 shadow-xs"
+              />
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-semibold text-gray-900 dark:text-white truncate">
+                  {pendingImage.file.name}
+                </p>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                  {formatFileSize(pendingImage.file.size)} • JPG, PNG, WEBP (Maks.{' '}
+                  {MAX_IMAGE_SIZE_LABEL})
+                </p>
+                {uploadingImage ? (
+                  <div className="mt-1.5 flex items-center gap-2 text-xs font-medium text-[#0066FF] dark:text-blue-300">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    <span>Fotoğraf yükleniyor...</span>
+                  </div>
+                ) : (
+                  <p className="mt-1 text-[11px] text-[#0066FF] dark:text-blue-300">
+                    İsterseniz aşağıya açıklama ekleyip Gönder’e dokunun.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={uploadingImage}
+                  onClick={clearPendingImage}
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Vazgeç
+                </button>
+                <button
+                  type="button"
+                  disabled={uploadingImage}
+                  onClick={() => void handleSendPendingImage()}
+                  className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {uploadingImage && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  <span>Gönder</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          className="relative w-full max-w-3xl mx-auto flex items-end gap-1.5 sm:gap-2 min-w-0"
+        >
+          {/* Emoji Picker Popover */}
+          <EmojiPicker
+            open={emojiOpen}
+            onSelectEmoji={handleInsertEmoji}
+            onClose={() => setEmojiOpen(false)}
+            anchorRef={emojiButtonRef}
+          />
+
+          <button
+            ref={emojiButtonRef}
+            type="button"
+            onClick={() => setEmojiOpen((prev) => !prev)}
+            aria-label="Emoji seç"
+            aria-expanded={emojiOpen}
+            disabled={isMuted || uploadingImage}
+            className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+              emojiOpen
+                ? 'bg-blue-50 dark:bg-blue-950/60 text-[#0066FF] dark:text-blue-400'
+                : 'text-gray-500 hover:text-[#0066FF] dark:text-gray-400 dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800'
+            }`}
+          >
+            <Smile className="w-5 h-5" />
+          </button>
+
+          {onSendImage && !editingMessage && (
+            <>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept={ALLOWED_IMAGE_ACCEPT}
+                onChange={handlePickImage}
+                className="hidden"
+                aria-label="Fotoğraf seç"
+              />
+              <button
+                type="button"
+                onClick={() => imageInputRef.current?.click()}
+                disabled={isMuted || uploadingImage || sending || savingEdit}
+                aria-label="Fotoğraf ekle"
+                title={`Fotoğraf gönder (En fazla ${MAX_IMAGE_SIZE_LABEL})`}
+                className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-gray-500 hover:text-[#0066FF] dark:text-gray-400 dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <ImagePlus className="w-5 h-5" />
+              </button>
+            </>
+          )}
+
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={draft}
+            onChange={(e) => {
+              const nextValue = e.target.value;
+              setDraft(nextValue);
+              if (!editingMessage && !isMuted) {
+                signalTyping(nextValue);
+              }
+            }}
+            onKeyDown={handleKeyDown}
+            placeholder={
+              isMuted
+                ? 'Hesabınız susturulduğu için mesaj gönderemezsiniz.'
+                : editingMessage
+                  ? editingMessage.isImage
+                    ? 'Fotoğraf açıklamasını düzenleyin...'
+                    : 'Mesajınızı düzenleyin...'
+                  : pendingImage
+                    ? 'Görsele açıklama ekleyin (isteğe bağlı)...'
+                    : 'Mesajınızı yazın...'
+            }
+            aria-label={
+              editingMessage ? 'Mesajınızı düzenleyin' : 'Mesajınızı yazın'
+            }
+            dir="auto"
+            disabled={isMuted || uploadingImage || savingEdit}
+            className="flex-1 min-w-0 min-h-[44px] max-h-32 bg-gray-100 dark:bg-gray-800 border border-transparent rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:outline-none transition-all resize-none overflow-y-auto break-words [overflow-wrap:anywhere] disabled:opacity-60 disabled:cursor-not-allowed"
+          />
+
+          {editingMessage ? (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={savingEdit}
+                onClick={handleCancelEdit}
+                className="min-h-[44px] px-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                İptal
+              </button>
+              <button
+                type="submit"
+                disabled={!canSaveEdit}
+                className="min-h-[44px] px-3.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:bg-gray-300 dark:disabled:bg-gray-700 disabled:cursor-not-allowed"
+              >
+                {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Kaydet</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="submit"
+              disabled={!canSend}
+              aria-label="Mesaj gönder"
+              className="min-w-[44px] min-h-[44px] p-3 bg-[#0066FF] hover:bg-[#0052CC] text-white rounded-full transition-colors shrink-0 disabled:opacity-50 disabled:bg-gray-300 dark:disabled:bg-gray-700 cursor-pointer disabled:cursor-not-allowed flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
+            >
+              {sending || uploadingImage ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : (
+                <SendHorizontal className="w-5 h-5" />
+              )}
+            </button>
+          )}
+        </form>
+      </footer>
+
+      {/* Fullscreen Lightbox Modal */}
+      {lightboxImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Fotoğraf önizleme"
+          onClick={() => setLightboxImage(null)}
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex flex-col items-center justify-center p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setLightboxImage(null)}
+            aria-label="Fotoğrafı kapat"
+            className="fixed top-4 right-4 min-w-[44px] min-h-[44px] rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <X className="w-6 h-6" />
+          </button>
+
+          <div
+            className="max-w-4xl max-h-[90dvh] flex flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={lightboxImage.url}
+              alt={lightboxImage.caption || 'Büyütülmüş sohbet görseli'}
+              className="max-w-full max-h-[82dvh] w-auto h-auto object-contain rounded-xl shadow-2xl"
+            />
+            {lightboxImage.caption && (
+              <p
+                dir="auto"
+                className="text-sm text-white/90 text-center max-w-xl px-4 py-2 rounded-xl bg-black/45 break-words"
+              >
+                {lightboxImage.caption}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+      {/* Group Message Readers Modal */}
+      <MessageReadersModal
+        open={activeReadersModalData.open}
+        readers={activeReadersModalData.readers}
+        totalOtherMembers={otherParticipantReceipts.length}
+        onlineUserIds={onlineUserIds}
+        verifiedBadgeUrl={verifiedBadgeUrl}
+        onClose={() => setReadersModalMessageId(null)}
+        onSelectMember={onOpenMemberProfile}
+      />
+
+      {/* Delete for Everyone Confirmation Dialog */}
+      {deleteConfirmMsg && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-message-confirm-title"
+          onClick={() => {
+            if (!deletingMessageId) setDeleteConfirmMsg(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-red-50 dark:bg-red-950/50 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3
+                  id="delete-message-confirm-title"
+                  className="font-display text-base font-semibold text-gray-900 dark:text-white"
+                >
+                  Mesaj herkesten silinsin mi?
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+                  Bu mesaj sohbetteki tüm katılımcılar için kalıcı olarak
+                  kaldırılacak ve yerine “Bu mesaj silindi” görünecektir.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={Boolean(deletingMessageId)}
+                onClick={() => setDeleteConfirmMsg(null)}
+                className="min-h-[40px] px-4 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                İptal
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(deletingMessageId)}
+                onClick={() => void handleConfirmDelete()}
+                className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {deletingMessageId && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>Herkesten sil</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unified Message Action Menu (Desktop Floating Context Menu + Mobile Bottom Sheet) */}
+      {activeMenuContext && (
+        <div
+          onClick={closeMessageMenu}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            closeMessageMenu();
+          }}
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[1px] sm:bg-transparent sm:backdrop-blur-none flex items-end justify-center p-3 sm:p-0 sm:block"
+        >
+          <div
+            ref={actionMenuRef}
+            role="menu"
+            aria-label="Mesaj işlemleri"
+            onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.preventDefault()}
+            className="w-full max-w-md sm:w-52 sm:max-w-none sm:fixed rounded-2xl sm:rounded-xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom)] sm:pb-1 sm:py-1"
+          >
+            <div className="sm:hidden px-4 py-3 border-b border-gray-100 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/40">
+              <p className="text-[11px] font-semibold text-[#0066FF] dark:text-blue-400 truncate">
+                {activeMenuContext.isOutgoing
+                  ? 'Sen'
+                  : activeMenuContext.groupSender?.displayName ||
+                    (activeMenuContext.groupSender?.username
+                      ? `@${activeMenuContext.groupSender.username}`
+                      : mode === 'chat'
+                        ? resolvedTitle
+                        : 'Grup Üyesi')}
+              </p>
+              <p
+                dir="auto"
+                className="text-xs text-gray-600 dark:text-gray-300 truncate mt-0.5"
+              >
+                {activeMenuContext.msg.body?.trim() || 'Fotoğraf'}
+              </p>
+            </div>
+
+            <div className="divide-y divide-gray-100 dark:divide-gray-800 sm:divide-y-0">
+              {activeMenuContext.canEdit && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => handleStartEdit(activeMenuContext.msg)}
+                  className="w-full min-h-[48px] sm:min-h-[38px] px-4 sm:px-3 py-2.5 sm:py-2 text-left text-sm sm:text-xs font-medium text-gray-800 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800 active:bg-gray-100 dark:active:bg-gray-800 flex items-center gap-3 sm:gap-2.5 transition-colors cursor-pointer"
+                >
+                  <Pencil className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#0066FF] dark:text-blue-400 shrink-0" />
+                  <span>Düzenle</span>
+                </button>
+              )}
+
+              {activeMenuContext.canCopy && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() =>
+                    void handleCopyMessageBody(activeMenuContext.msg.body)
+                  }
+                  className="w-full min-h-[48px] sm:min-h-[38px] px-4 sm:px-3 py-2.5 sm:py-2 text-left text-sm sm:text-xs font-medium text-gray-800 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800 active:bg-gray-100 dark:active:bg-gray-800 flex items-center gap-3 sm:gap-2.5 transition-colors cursor-pointer"
+                >
+                  <Copy className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-gray-500 dark:text-gray-400 shrink-0" />
+                  <span>Kopyala</span>
+                </button>
+              )}
+
+              {activeMenuContext.canViewProfile && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const sender = activeMenuContext.groupSender;
+                    closeMessageMenu();
+                    if (mode === 'group' && sender && onOpenMemberProfile) {
+                      onOpenMemberProfile(sender);
+                    } else if (mode === 'chat' && onOpenTargetProfile) {
+                      onOpenTargetProfile();
+                    }
+                  }}
+                  className="w-full min-h-[48px] sm:min-h-[38px] px-4 sm:px-3 py-2.5 sm:py-2 text-left text-sm sm:text-xs font-medium text-gray-800 dark:text-gray-100 hover:bg-gray-100 dark:hover:bg-gray-800 active:bg-gray-100 dark:active:bg-gray-800 flex items-center gap-3 sm:gap-2.5 transition-colors cursor-pointer"
+                >
+                  <User className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#0066FF] dark:text-blue-400 shrink-0" />
+                  <span>Profili gör</span>
+                </button>
+              )}
+
+              {activeMenuContext.canReport && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = activeMenuContext.msg;
+                    closeMessageMenu();
+                    setLocalActionError(null);
+                    setLocalActionSuccess(null);
+                    setReportReason('');
+                    setReportTargetMsg(target);
+                  }}
+                  className="w-full min-h-[48px] sm:min-h-[38px] px-4 sm:px-3 py-2.5 sm:py-2 text-left text-sm sm:text-xs font-medium text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/40 active:bg-amber-50 dark:active:bg-amber-950/40 flex items-center gap-3 sm:gap-2.5 transition-colors cursor-pointer"
+                >
+                  <Flag className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+                  <span>İncelemeye gönder</span>
+                </button>
+              )}
+
+              {activeMenuContext.canDelete && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const target = activeMenuContext.msg;
+                    closeMessageMenu();
+                    setDeleteConfirmMsg(target);
+                  }}
+                  className="w-full min-h-[48px] sm:min-h-[38px] px-4 sm:px-3 py-2.5 sm:py-2 text-left text-sm sm:text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 active:bg-red-50 dark:active:bg-red-950/40 flex items-center gap-3 sm:gap-2.5 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+                  <span>Herkesten sil</span>
+                </button>
+              )}
+            </div>
+
+            <div className="sm:hidden border-t border-gray-200 dark:border-gray-800">
+              <button
+                type="button"
+                onClick={closeMessageMenu}
+                className="w-full min-h-[48px] px-4 py-3 text-center text-sm font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 active:bg-gray-100 dark:active:bg-gray-800 transition-colors cursor-pointer"
+              >
+                İptal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Report Message to Moderation Dialog */}
+      {reportTargetMsg && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="report-message-title"
+          onClick={() => {
+            if (!submittingReport) setReportTargetMsg(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl bg-white dark:bg-gray-900 border border-gray-100 dark:border-gray-800 shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <Flag className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3
+                  id="report-message-title"
+                  className="font-display text-base font-semibold text-gray-900 dark:text-white"
+                >
+                  Mesajı İncelemeye Gönder
+                </h3>
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Bu mesaj moderasyon ekibine inceleme talebi olarak iletilecektir.
+                </p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleConfirmReport(e)}
+              className="space-y-3"
+            >
+              <textarea
+                rows={3}
+                required
+                maxLength={500}
+                value={reportReason}
+                onChange={(e) => setReportReason(e.target.value)}
+                placeholder="Bildirim nedenini yazın..."
+                disabled={submittingReport}
+                className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-xs text-gray-900 dark:text-white resize-none focus:ring-2 focus:ring-[#0066FF] outline-none"
+              />
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={submittingReport}
+                  onClick={() => setReportTargetMsg(null)}
+                  className="min-h-[38px] px-4 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-semibold text-gray-700 dark:text-gray-200 cursor-pointer"
+                >
+                  İptal
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingReport || !reportReason.trim()}
+                  className="min-h-[38px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {submittingReport && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  <span>Gönder</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

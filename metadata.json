@@ -1,0 +1,6 @@
+{
+  "name": "Talko 2.0",
+  "description": "Eski Talko'nun mavi kimliğini koruyan, hızlı, sade ve gizlilik odaklı modern sohbet uygulaması arayüzü.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

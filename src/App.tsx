@@ -1,0 +1,2164 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { RealtimeChannel, Session } from '@supabase/supabase-js';
+import { Loader2 } from 'lucide-react';
+import { ActionSheetModal } from './components/ActionSheetModal';
+import { AdminPanel } from './components/AdminPanel';
+import { AuthScreen } from './components/AuthScreen';
+import { BannedScreen } from './components/BannedScreen';
+import { ChatsPanel } from './components/ChatsPanel';
+import { ChatWorkspace } from './components/ChatWorkspace';
+import { GroupInfoModal } from './components/GroupInfoModal';
+import { ModeratorPanel } from './components/ModeratorPanel';
+import { MobileBottomNav, SidebarTabSwitcher } from './components/Navigation';
+import { OwnProfileModal } from './components/OwnProfileModal';
+import { TalkoLogo } from './components/TalkoLogo';
+import { UserProfileCardModal } from './components/UserProfileCardModal';
+import { UsersPanel } from './components/UsersPanel';
+import {
+  createGroupConversation,
+  deleteMessageForEveryone,
+  editMessage,
+  fetchConversationMessages,
+  fetchConversationParticipants,
+  fetchGroupDetails,
+  fetchMyConversations,
+  findDirectConversation,
+  formatMessageTime,
+  mapMessageRecordToItem,
+  markConversationRead,
+  markConversationsDelivered,
+  resolveChatMediaSignedUrl,
+  sendDirectImageMessage,
+  sendPersistentMessage,
+  type GroupDetails,
+} from './lib/messages';
+import {
+  fetchMyModerationStatus,
+  submitMessageReport,
+} from './lib/moderation';
+import {
+  buildTypingChannelTopic,
+  formatLastSeenStatus,
+  formatTypingIndicator,
+} from './lib/presence';
+import {
+  fetchDirectoryProfiles,
+  fetchOwnProfile,
+  mapProfileToDirectoryItem,
+  touchOwnLastSeen,
+  touchOwnLastSeenKeepalive,
+} from './lib/profiles';
+import { supabase } from './lib/supabase';
+import type {
+  ActiveTab,
+  ChatMessageItem,
+  ChatSummary,
+  ConversationParticipantReceipt,
+  MessageRecord,
+  ModalKind,
+  MyModerationStatus,
+  ProfileRecord,
+  ThemeMode,
+  UserDirectoryItem,
+  UserRole,
+} from './types/talko';
+
+const DEFAULT_MODERATION_STATUS: MyModerationStatus = {
+  role: 'user',
+  isVerified: false,
+  verifiedBadgeUrl: null,
+  activeBan: null,
+  activeMute: null,
+};
+
+function getInitialTheme(): ThemeMode {
+  if (typeof window === 'undefined') return 'light';
+  try {
+    const saved = window.localStorage.getItem('talko-theme');
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'light';
+}
+
+function saveActiveChatSession(
+  userId: string,
+  conversationId: string | null,
+  otherUserId: string | null
+) {
+  try {
+    const key = `talko-active-chat:${userId}`;
+    if (!conversationId && !otherUserId) {
+      window.sessionStorage.removeItem(key);
+      return;
+    }
+    window.sessionStorage.setItem(
+      key,
+      JSON.stringify({ conversationId, otherUserId })
+    );
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function readActiveChatSession(
+  userId: string
+): { conversationId: string | null; otherUserId: string | null } | null {
+  try {
+    const raw = window.sessionStorage.getItem(`talko-active-chat:${userId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      conversationId?: unknown;
+      otherUserId?: unknown;
+    };
+    return {
+      conversationId:
+        typeof parsed.conversationId === 'string' ? parsed.conversationId : null,
+      otherUserId:
+        typeof parsed.otherUserId === 'string' ? parsed.otherUserId : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+
+  const [ownProfile, setOwnProfile] = useState<ProfileRecord | null>(null);
+  const [ownProfileError, setOwnProfileError] = useState<string | null>(null);
+  const [directoryUsers, setDirectoryUsers] = useState<UserDirectoryItem[]>([]);
+  const [directoryLoading, setDirectoryLoading] = useState(false);
+  const [directoryError, setDirectoryError] = useState<string | null>(null);
+
+  const [conversations, setConversations] = useState<ChatSummary[]>([]);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
+  const [conversationsError, setConversationsError] = useState<string | null>(
+    null
+  );
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('chats');
+  const [chatSearch, setChatSearch] = useState('');
+  const [workspaceMode, setWorkspaceMode] = useState<'chat' | 'group'>('chat');
+  const [selectedUser, setSelectedUser] = useState<UserDirectoryItem | null>(
+    null
+  );
+  const [profileCardUser, setProfileCardUser] =
+    useState<UserDirectoryItem | null>(null);
+  const [groupParticipants, setGroupParticipants] = useState<
+    UserDirectoryItem[]
+  >([]);
+  const [participantReceipts, setParticipantReceipts] = useState<
+    ConversationParticipantReceipt[]
+  >([]);
+  const [activeGroupDetails, setActiveGroupDetails] =
+    useState<GroupDetails | null>(null);
+  const [groupInfoModalOpen, setGroupInfoModalOpen] = useState(false);
+  const [activeConversationId, setActiveConversationId] = useState<
+    string | null
+  >(null);
+  const [activeMessages, setActiveMessages] = useState<ChatMessageItem[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [messagesError, setMessagesError] = useState<string | null>(null);
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+
+  const [mobileRightOpen, setMobileRightOpen] = useState(false);
+  const [ownProfileOpen, setOwnProfileOpen] = useState(false);
+  const [activeModal, setActiveModal] = useState<ModalKind>(null);
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [typingUsersById, setTypingUsersById] = useState<
+    Record<string, { displayName: string; expiresAt: number }>
+  >({});
+  const [nowTick, setNowTick] = useState(() => new Date());
+
+  const [moderationStatus, setModerationStatus] =
+    useState<MyModerationStatus>(DEFAULT_MODERATION_STATUS);
+  const [moderationSchemaReady, setModerationSchemaReady] = useState(false);
+  const [moderationLoading, setModerationLoading] = useState(false);
+  const [staffPanelOpen, setStaffPanelOpen] = useState(false);
+
+  const activeConversationIdRef = useRef<string | null>(null);
+  const currentUserIdRef = useRef<string | null>(null);
+  const selectedUserRef = useRef<UserDirectoryItem | null>(null);
+  const workspaceModeRef = useRef<'chat' | 'group'>('chat');
+  const mobileRightOpenRef = useRef(false);
+  const groupParticipantsRef = useRef<UserDirectoryItem[]>([]);
+  const accessTokenRef = useRef<string | null>(null);
+  const presenceChannelRef = useRef<RealtimeChannel | null>(null);
+  const typingChannelRef = useRef<RealtimeChannel | null>(null);
+  const refreshSeqRef = useRef(0);
+  const wasBannedRef = useRef(false);
+
+  useEffect(() => {
+    activeConversationIdRef.current = activeConversationId;
+  }, [activeConversationId]);
+
+  useEffect(() => {
+    currentUserIdRef.current = session?.user?.id ?? null;
+    accessTokenRef.current = session?.access_token ?? null;
+  }, [session?.user?.id, session?.access_token]);
+
+  useEffect(() => {
+    selectedUserRef.current = selectedUser;
+  }, [selectedUser]);
+
+  useEffect(() => {
+    workspaceModeRef.current = workspaceMode;
+  }, [workspaceMode]);
+
+  useEffect(() => {
+    mobileRightOpenRef.current = mobileRightOpen;
+  }, [mobileRightOpen]);
+
+  useEffect(() => {
+    groupParticipantsRef.current = groupParticipants;
+    setTypingUsersById((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.length === 0 || workspaceModeRef.current !== 'group') {
+        return prev;
+      }
+      const allowedIds = new Set(groupParticipants.map((m) => m.id));
+      let changed = false;
+      const next: typeof prev = {};
+      for (const [id, info] of Object.entries(prev)) {
+        if (allowedIds.has(id)) {
+          next[id] = info;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [groupParticipants]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      window.localStorage.setItem('talko-theme', theme);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [theme]);
+
+  // Persist & listen to real Supabase Auth session
+  useEffect(() => {
+    if (!supabase) {
+      setAuthLoading(false);
+      return;
+    }
+
+    let mounted = true;
+
+    supabase.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!mounted) return;
+        setSession(data.session ?? null);
+        setAuthLoading(false);
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setSession(null);
+        setAuthLoading(false);
+      });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!mounted) return;
+      setSession(nextSession ?? null);
+      if (!nextSession) {
+        setOwnProfile(null);
+        setOwnProfileError(null);
+        setDirectoryUsers([]);
+        setDirectoryError(null);
+        setConversations([]);
+        setConversationsError(null);
+        setActiveConversationId(null);
+        setActiveMessages([]);
+        setMessagesError(null);
+        setSendError(null);
+        setOwnProfileOpen(false);
+        setProfileCardUser(null);
+        setGroupParticipants([]);
+        setParticipantReceipts([]);
+        setActiveGroupDetails(null);
+        setGroupInfoModalOpen(false);
+        setSelectedUser(null);
+        setMobileRightOpen(false);
+        setOnlineUserIds(new Set());
+        setTypingUsersById({});
+        setModerationStatus(DEFAULT_MODERATION_STATUS);
+        setModerationSchemaReady(false);
+        setModerationLoading(false);
+        setStaffPanelOpen(false);
+        wasBannedRef.current = false;
+      }
+    });
+
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const exitRemovedOrLeftGroup = useCallback((conversationId: string) => {
+    const userId = currentUserIdRef.current;
+    if (activeConversationIdRef.current === conversationId) {
+      activeConversationIdRef.current = null;
+      setActiveConversationId(null);
+      setActiveGroupDetails(null);
+      setGroupParticipants([]);
+      setParticipantReceipts([]);
+      setGroupInfoModalOpen(false);
+      setActiveMessages([]);
+      setMessagesError(null);
+      setSendError(null);
+      setMobileRightOpen(false);
+      if (userId) {
+        saveActiveChatSession(userId, null, null);
+      }
+    }
+    setConversations((prev) => prev.filter((c) => c.id !== conversationId));
+  }, []);
+
+  const loadGroupDetails = useCallback(
+    async (conversationId: string) => {
+      const res = await fetchGroupDetails(conversationId);
+      if (activeConversationIdRef.current !== conversationId) {
+        return;
+      }
+      if (res.group) {
+        setActiveGroupDetails(res.group);
+        return;
+      }
+      if (
+        res.error === 'Grup bulunamadı veya artık bu grubun üyesi değilsiniz.'
+      ) {
+        exitRemovedOrLeftGroup(conversationId);
+      }
+    },
+    [exitRemovedOrLeftGroup]
+  );
+
+  const refreshConversations = useCallback(async () => {
+    const seq = ++refreshSeqRef.current;
+    const res = await fetchMyConversations();
+    if (seq !== refreshSeqRef.current) {
+      return res.chats;
+    }
+    setConversations(res.chats);
+    setConversationsError(res.error);
+
+    if (!res.error && res.chats.length > 0) {
+      void markConversationsDelivered(res.chats.map((c) => c.id));
+    }
+
+    const activeConvId = activeConversationIdRef.current;
+    if (
+      !res.error &&
+      activeConvId &&
+      workspaceModeRef.current === 'group' &&
+      !res.chats.some((c) => c.id === activeConvId)
+    ) {
+      void loadGroupDetails(activeConvId);
+    }
+
+    return res.chats;
+  }, [loadGroupDetails]);
+
+  const loadConversationHistory = useCallback(
+    async (conversationId: string, userId: string, markRead = true) => {
+      setMessagesLoading(true);
+      setMessagesError(null);
+      const res = await fetchConversationMessages(conversationId, userId);
+
+      // Guard against stale response if user switched chats while loading
+      if (activeConversationIdRef.current !== conversationId) {
+        return;
+      }
+
+      setActiveMessages(res.messages);
+      setMessagesError(res.error);
+      setMessagesLoading(false);
+
+      if (!res.error) {
+        const isPageVisible =
+          typeof document === 'undefined' ||
+          document.visibilityState === 'visible';
+        if (markRead && isPageVisible) {
+          void markConversationRead(conversationId, userId);
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === conversationId ? { ...c, unreadCount: 0 } : c
+            )
+          );
+        } else {
+          void markConversationsDelivered([conversationId]);
+        }
+      }
+    },
+    []
+  );
+
+  const loadConversationParticipants = useCallback(
+    async (conversationId: string) => {
+      const res = await fetchConversationParticipants(conversationId);
+      if (activeConversationIdRef.current !== conversationId) {
+        return;
+      }
+      if (!res.error) {
+        setParticipantReceipts(res.receipts);
+        if (workspaceModeRef.current === 'group') {
+          setGroupParticipants(res.members);
+        }
+      }
+    },
+    []
+  );
+
+  // Load signed-in user's moderation status, profile, real user directory, and persisted conversations
+  const loadUserContext = useCallback(
+    async (userId: string) => {
+      setModerationLoading(true);
+      setDirectoryLoading(true);
+      setConversationsLoading(true);
+
+      const modRes = await fetchMyModerationStatus();
+      if (currentUserIdRef.current !== userId) return;
+
+      setModerationSchemaReady(modRes.schemaReady);
+      if (!modRes.error) {
+        setModerationStatus(modRes.status);
+        wasBannedRef.current = Boolean(modRes.status.activeBan);
+      }
+      setModerationLoading(false);
+
+      if (!modRes.error && modRes.status.activeBan) {
+        setStaffPanelOpen(false);
+        setDirectoryUsers([]);
+        setConversations([]);
+        setDirectoryLoading(false);
+        setConversationsLoading(false);
+        return;
+      }
+
+      const [ownRes, dirRes, convRes] = await Promise.all([
+        fetchOwnProfile(userId),
+        fetchDirectoryProfiles(userId),
+        fetchMyConversations(),
+      ]);
+
+      if (currentUserIdRef.current !== userId) return;
+
+      setOwnProfile(ownRes.profile);
+      setOwnProfileError(ownRes.error);
+      setDirectoryUsers(dirRes.users);
+      setDirectoryError(dirRes.error);
+      setDirectoryLoading(false);
+
+      setConversations(convRes.chats);
+      setConversationsError(convRes.error);
+      setConversationsLoading(false);
+
+      if (!convRes.error && convRes.chats.length > 0) {
+        void markConversationsDelivered(convRes.chats.map((c) => c.id));
+      }
+
+      // Restore active conversation after refresh if still valid
+      const saved = readActiveChatSession(userId);
+      if (saved?.conversationId) {
+        const matchedChat = convRes.chats.find(
+          (c) => c.id === saved.conversationId
+        );
+        if (matchedChat) {
+          const matchedUser =
+            dirRes.users.find((u) => u.id === matchedChat.otherUserId) ??
+            (matchedChat.otherUserId
+              ? {
+                  id: matchedChat.otherUserId,
+                  displayName: matchedChat.displayName,
+                  username: matchedChat.username ?? '',
+                  avatarUrl: matchedChat.avatarUrl,
+                  about: matchedChat.otherAbout,
+                  lastSeenAt: matchedChat.otherLastSeenAt ?? null,
+                  role: 'user' as const,
+                  isVerified: matchedChat.otherIsVerified ?? false,
+                }
+              : null);
+          setSelectedUser(matchedUser);
+          workspaceModeRef.current = matchedChat.isGroup ? 'group' : 'chat';
+          setWorkspaceMode(matchedChat.isGroup ? 'group' : 'chat');
+          setGroupParticipants([]);
+          setParticipantReceipts([]);
+          setActiveGroupDetails(
+            matchedChat.isGroup
+              ? {
+                  id: matchedChat.id,
+                  title: matchedChat.displayName,
+                  avatarUrl: matchedChat.avatarUrl,
+                  createdBy: null,
+                }
+              : null
+          );
+          activeConversationIdRef.current = matchedChat.id;
+          setActiveConversationId(matchedChat.id);
+          void loadConversationHistory(matchedChat.id, userId, true);
+          void loadConversationParticipants(matchedChat.id);
+          if (matchedChat.isGroup) {
+            void loadGroupDetails(matchedChat.id);
+          }
+        }
+      }
+    },
+    [
+      loadConversationHistory,
+      loadConversationParticipants,
+      loadGroupDetails,
+    ]
+  );
+
+  const refreshModerationStatus = useCallback(async () => {
+    const userId = currentUserIdRef.current;
+    if (!userId) return;
+
+    const res = await fetchMyModerationStatus();
+    if (currentUserIdRef.current !== userId) return;
+
+    setModerationSchemaReady(res.schemaReady);
+    if (res.error) return;
+
+    const prevBanned = wasBannedRef.current;
+    const nextBanned = Boolean(res.status.activeBan);
+    wasBannedRef.current = nextBanned;
+    setModerationStatus(res.status);
+
+    if (nextBanned) {
+      setStaffPanelOpen(false);
+      setOwnProfileOpen(false);
+      setProfileCardUser(null);
+      setGroupInfoModalOpen(false);
+      setActiveModal(null);
+      setTypingUsersById({});
+    } else if (prevBanned && !nextBanned) {
+      void loadUserContext(userId);
+    }
+
+    if (res.status.role === 'user') {
+      setStaffPanelOpen(false);
+    }
+  }, [loadUserContext]);
+
+  useEffect(() => {
+    if (!session?.user?.id) return;
+    void loadUserContext(session.user.id);
+  }, [session?.user?.id, loadUserContext]);
+
+  // Auto-refresh when timed ban or timed mute expires
+  useEffect(() => {
+    const banExpiry = moderationStatus.activeBan?.expiresAt;
+    const muteExpiry = moderationStatus.activeMute?.expiresAt;
+    const timestamps = [banExpiry, muteExpiry]
+      .filter((v): v is string => Boolean(v))
+      .map((v) => new Date(v).getTime())
+      .filter((ms) => !Number.isNaN(ms));
+
+    if (timestamps.length === 0) return;
+
+    const nextMs = Math.min(...timestamps) - Date.now();
+    const delay = Math.max(500, Math.min(nextMs + 500, 2_147_483_647));
+    const timer = window.setTimeout(() => {
+      void refreshModerationStatus();
+    }, delay);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    moderationStatus.activeBan?.expiresAt,
+    moderationStatus.activeMute?.expiresAt,
+    refreshModerationStatus,
+  ]);
+
+  // Real-time synchronization for incoming/outgoing messages, receipts, conversations, profile avatars, and moderation status
+  useEffect(() => {
+    const client = supabase;
+    const userId = session?.user?.id;
+    if (!client || !userId) return;
+
+    const isChatActivelyViewed = () =>
+      document.visibilityState === 'visible' &&
+      (typeof window === 'undefined' ||
+        window.innerWidth >= 768 ||
+        mobileRightOpenRef.current);
+
+    const handleVisibilityReadSync = () => {
+      const convId = activeConversationIdRef.current;
+      if (convId && isChatActivelyViewed()) {
+        void markConversationRead(convId, userId);
+        setConversations((prev) =>
+          prev.map((c) => (c.id === convId ? { ...c, unreadCount: 0 } : c))
+        );
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityReadSync);
+
+    const channel = client
+      .channel(`talko-realtime-${userId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+        },
+        (payload) => {
+          void (async () => {
+            const newRecord = payload.new as MessageRecord;
+            if (!newRecord?.id || !newRecord?.conversation_id) return;
+
+            let hydratedRecord = newRecord;
+            if (
+              (newRecord.message_type === 'image' || newRecord.media_path) &&
+              newRecord.media_path &&
+              !newRecord.media_url
+            ) {
+              const signedUrl = await resolveChatMediaSignedUrl(
+                newRecord.media_path
+              );
+              if (signedUrl) {
+                hydratedRecord = { ...newRecord, media_url: signedUrl };
+              }
+            }
+
+            if (activeConversationIdRef.current === hydratedRecord.conversation_id) {
+              const incomingItem = mapMessageRecordToItem(
+                hydratedRecord,
+                userId
+              );
+              setActiveMessages((prev) => {
+                const existingIndex = prev.findIndex(
+                  (m) => m.id === incomingItem.id
+                );
+                if (existingIndex !== -1) {
+                  const existing = prev[existingIndex];
+                  if (!existing.mediaUrl && incomingItem.mediaUrl) {
+                    const next = [...prev];
+                    next[existingIndex] = {
+                      ...existing,
+                      mediaUrl: incomingItem.mediaUrl,
+                    };
+                    return next;
+                  }
+                  return prev;
+                }
+                return [...prev, incomingItem];
+              });
+
+              if (hydratedRecord.sender_id !== userId) {
+                setTypingUsersById((prev) => {
+                  if (!(hydratedRecord.sender_id in prev)) return prev;
+                  const next = { ...prev };
+                  delete next[hydratedRecord.sender_id];
+                  return next;
+                });
+
+                if (isChatActivelyViewed()) {
+                  void markConversationRead(
+                    hydratedRecord.conversation_id,
+                    userId
+                  );
+                } else {
+                  void markConversationsDelivered([
+                    hydratedRecord.conversation_id,
+                  ]);
+                }
+              }
+            } else if (
+              !activeConversationIdRef.current &&
+              selectedUserRef.current &&
+              hydratedRecord.sender_id === selectedUserRef.current.id
+            ) {
+              activeConversationIdRef.current = hydratedRecord.conversation_id;
+              setActiveConversationId(hydratedRecord.conversation_id);
+              saveActiveChatSession(
+                userId,
+                hydratedRecord.conversation_id,
+                selectedUserRef.current.id
+              );
+              void loadConversationHistory(
+                hydratedRecord.conversation_id,
+                userId,
+                isChatActivelyViewed()
+              );
+              void loadConversationParticipants(
+                hydratedRecord.conversation_id
+              );
+            } else if (hydratedRecord.sender_id !== userId) {
+              void markConversationsDelivered([
+                hydratedRecord.conversation_id,
+              ]);
+            }
+
+            void refreshConversations();
+          })();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'messages',
+        },
+        (payload) => {
+          void (async () => {
+            const updatedRecord = payload.new as MessageRecord;
+            if (!updatedRecord?.id || !updatedRecord?.conversation_id) return;
+
+            if (activeConversationIdRef.current === updatedRecord.conversation_id) {
+              let hydratedRecord = updatedRecord;
+              if (
+                !updatedRecord.deleted_at &&
+                (updatedRecord.message_type === 'image' ||
+                  updatedRecord.media_path) &&
+                updatedRecord.media_path &&
+                !updatedRecord.media_url
+              ) {
+                const signedUrl = await resolveChatMediaSignedUrl(
+                  updatedRecord.media_path
+                );
+                if (signedUrl) {
+                  hydratedRecord = { ...updatedRecord, media_url: signedUrl };
+                }
+              }
+
+              const mapped = mapMessageRecordToItem(hydratedRecord, userId);
+              setActiveMessages((prev) =>
+                prev.map((m) =>
+                  m.id === mapped.id
+                    ? {
+                        ...mapped,
+                        mediaUrl: mapped.deletedAt
+                          ? null
+                          : (mapped.mediaUrl ?? m.mediaUrl),
+                      }
+                    : m
+                )
+              );
+            }
+
+            void refreshConversations();
+          })();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'conversation_participants',
+        },
+        (payload) => {
+          const row = payload.new as {
+            conversation_id?: string;
+            user_id?: string;
+          };
+          if (
+            row?.conversation_id &&
+            row.conversation_id === activeConversationIdRef.current
+          ) {
+            void loadConversationParticipants(row.conversation_id);
+          }
+          void refreshConversations();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'conversation_participants',
+        },
+        (payload) => {
+          const row = payload.new as {
+            conversation_id?: string;
+            user_id?: string;
+            joined_at?: string | null;
+            last_delivered_at?: string | null;
+            last_read_at?: string | null;
+          };
+          if (row?.conversation_id && row?.user_id) {
+            if (row.conversation_id === activeConversationIdRef.current) {
+              setParticipantReceipts((prev) => {
+                const idx = prev.findIndex((r) => r.userId === row.user_id);
+                if (idx === -1) {
+                  return [
+                    ...prev,
+                    {
+                      userId: row.user_id!,
+                      joinedAt: row.joined_at ?? null,
+                      lastDeliveredAt:
+                        row.last_delivered_at ?? row.last_read_at ?? null,
+                      lastReadAt: row.last_read_at ?? null,
+                    },
+                  ];
+                }
+                const next = [...prev];
+                const current = next[idx];
+                next[idx] = {
+                  ...current,
+                  joinedAt: row.joined_at ?? current.joinedAt,
+                  lastDeliveredAt:
+                    row.last_delivered_at ??
+                    row.last_read_at ??
+                    current.lastDeliveredAt,
+                  lastReadAt: row.last_read_at ?? current.lastReadAt,
+                };
+                return next;
+              });
+            }
+            if (row.user_id === userId) {
+              void refreshConversations();
+            }
+          }
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'DELETE',
+          schema: 'public',
+          table: 'conversation_participants',
+        },
+        (payload) => {
+          const oldRow = payload.old as {
+            conversation_id?: string;
+            user_id?: string;
+          };
+          if (oldRow?.conversation_id) {
+            if (oldRow.user_id === userId) {
+              exitRemovedOrLeftGroup(oldRow.conversation_id);
+            } else if (
+              oldRow.conversation_id === activeConversationIdRef.current
+            ) {
+              void loadConversationParticipants(oldRow.conversation_id);
+            }
+          }
+          void refreshConversations();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'conversations',
+        },
+        (payload) => {
+          const updatedConv = payload.new as {
+            id?: string;
+            is_group?: boolean;
+            title?: string | null;
+            avatar_url?: string | null;
+            created_by?: string | null;
+          };
+          if (
+            updatedConv?.id &&
+            updatedConv.is_group &&
+            updatedConv.id === activeConversationIdRef.current
+          ) {
+            setActiveGroupDetails({
+              id: updatedConv.id,
+              title: updatedConv.title?.trim() || 'Grup Sohbeti',
+              avatarUrl: updatedConv.avatar_url ?? null,
+              createdBy: updatedConv.created_by ?? null,
+            });
+            void loadConversationParticipants(updatedConv.id);
+          }
+          void refreshConversations();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'profiles',
+        },
+        (payload) => {
+          const updatedProfile = payload.new as ProfileRecord;
+          if (!updatedProfile?.id) return;
+
+          if (updatedProfile.id === userId) {
+            setOwnProfile(updatedProfile);
+            void refreshModerationStatus();
+            return;
+          }
+
+          const mappedUser = mapProfileToDirectoryItem(updatedProfile);
+          setDirectoryUsers((prev) => {
+            const exists = prev.some((u) => u.id === mappedUser.id);
+            return exists
+              ? prev.map((u) => (u.id === mappedUser.id ? mappedUser : u))
+              : [...prev, mappedUser];
+          });
+
+          setSelectedUser((prev) =>
+            prev && prev.id === mappedUser.id ? mappedUser : prev
+          );
+
+          setProfileCardUser((prev) =>
+            prev && prev.id === mappedUser.id ? mappedUser : prev
+          );
+
+          setGroupParticipants((prev) =>
+            prev.map((m) => (m.id === mappedUser.id ? mappedUser : m))
+          );
+
+          setConversations((prev) =>
+            prev.map((chat) =>
+              !chat.isGroup && chat.otherUserId === mappedUser.id
+                ? {
+                    ...chat,
+                    displayName: mappedUser.displayName,
+                    username: mappedUser.username,
+                    avatarUrl: mappedUser.avatarUrl,
+                    otherAbout: mappedUser.about ?? null,
+                    otherLastSeenAt: mappedUser.lastSeenAt ?? null,
+                    otherIsVerified: mappedUser.isVerified ?? false,
+                  }
+                : chat
+            )
+          );
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'app_settings',
+        },
+        () => {
+          void refreshModerationStatus();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'user_bans',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          void refreshModerationStatus();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'user_mutes',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          void refreshModerationStatus();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityReadSync);
+      void client.removeChannel(channel);
+    };
+  }, [
+    exitRemovedOrLeftGroup,
+    loadConversationHistory,
+    loadConversationParticipants,
+    refreshConversations,
+    refreshModerationStatus,
+    session?.user?.id,
+  ]);
+
+  // Real-time Presence (online/offline) & persisted last_seen_at lifecycle
+  useEffect(() => {
+    const client = supabase;
+    const userId = session?.user?.id;
+    const isBanned = Boolean(moderationStatus.activeBan);
+    if (!client || !userId || isBanned) {
+      setOnlineUserIds(new Set());
+      return;
+    }
+
+    let active = true;
+    const presenceChannel = client.channel('talko-presence:authenticated', {
+      config: {
+        presence: {
+          key: userId,
+        },
+      },
+    });
+    presenceChannelRef.current = presenceChannel;
+
+    const syncPresenceState = () => {
+      if (!active) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setOnlineUserIds(new Set());
+        return;
+      }
+      const state = presenceChannel.presenceState();
+      const nextOnline = new Set<string>();
+      for (const [key, metas] of Object.entries(state)) {
+        if (Array.isArray(metas) && metas.length > 0) {
+          nextOnline.add(key);
+        }
+      }
+      setOnlineUserIds(nextOnline);
+    };
+
+    presenceChannel
+      .on('presence', { event: 'sync' }, syncPresenceState)
+      .on('presence', { event: 'join' }, syncPresenceState)
+      .on('presence', { event: 'leave' }, syncPresenceState)
+      .subscribe((status) => {
+        if (!active) return;
+        if (status === 'SUBSCRIBED') {
+          if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+            void presenceChannel.track({
+              user_id: userId,
+              online_at: new Date().toISOString(),
+            });
+            void touchOwnLastSeen();
+          }
+        } else if (
+          status === 'CLOSED' ||
+          status === 'CHANNEL_ERROR' ||
+          status === 'TIMED_OUT'
+        ) {
+          setOnlineUserIds(new Set());
+        }
+      });
+
+    const heartbeatTimer = window.setInterval(() => {
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        void touchOwnLastSeen();
+      }
+    }, 60_000);
+
+    const handleOnline = () => {
+      if (presenceChannel.state === 'joined') {
+        void presenceChannel.track({
+          user_id: userId,
+          online_at: new Date().toISOString(),
+        });
+        syncPresenceState();
+      }
+      void touchOwnLastSeen();
+    };
+
+    const handleOffline = () => {
+      setOnlineUserIds(new Set());
+      setTypingUsersById({});
+      void presenceChannel.untrack();
+    };
+
+    const handleVisibilityChange = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        (typeof navigator === 'undefined' || navigator.onLine !== false)
+      ) {
+        void touchOwnLastSeen();
+      }
+    };
+
+    let unloadFlushed = false;
+    const handlePageUnload = () => {
+      if (unloadFlushed) return;
+      unloadFlushed = true;
+      if (accessTokenRef.current) {
+        touchOwnLastSeenKeepalive(accessTokenRef.current);
+      }
+      void presenceChannel.untrack();
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageUnload);
+    window.addEventListener('beforeunload', handlePageUnload);
+
+    return () => {
+      active = false;
+      window.clearInterval(heartbeatTimer);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageUnload);
+      window.removeEventListener('beforeunload', handlePageUnload);
+      if (presenceChannelRef.current === presenceChannel) {
+        presenceChannelRef.current = null;
+      }
+      void presenceChannel.untrack();
+      void client.removeChannel(presenceChannel);
+    };
+  }, [moderationStatus.activeBan, session?.user?.id]);
+
+  // Keep relative "Bugün / Dün" labels accurate across minute/midnight rollovers
+  useEffect(() => {
+    if (!session?.user?.id) return;
+    const timer = window.setInterval(() => {
+      setNowTick(new Date());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [session?.user?.id]);
+
+  const typingTopic = useMemo(() => {
+    const userId = session?.user?.id;
+    if (!userId || moderationStatus.activeBan) return null;
+    return buildTypingChannelTopic({
+      mode: workspaceMode,
+      currentUserId: userId,
+      otherUserId: selectedUser?.id ?? null,
+      conversationId: activeConversationId,
+    });
+  }, [
+    activeConversationId,
+    moderationStatus.activeBan,
+    selectedUser?.id,
+    session?.user?.id,
+    workspaceMode,
+  ]);
+
+  // Ephemeral DM & Group typing indicator channel (strictly scoped to active chat / group members)
+  useEffect(() => {
+    const client = supabase;
+    const userId = session?.user?.id;
+    setTypingUsersById({});
+
+    if (!client || !userId || !typingTopic) {
+      typingChannelRef.current = null;
+      return;
+    }
+
+    let active = true;
+    const typingChannel = client.channel(typingTopic, {
+      config: {
+        broadcast: { self: false },
+      },
+    });
+    typingChannelRef.current = typingChannel;
+
+    typingChannel
+      .on('broadcast', { event: 'typing' }, ({ payload }) => {
+        if (!active || !payload || typeof payload !== 'object') return;
+        const data = payload as {
+          senderId?: unknown;
+          conversationId?: unknown;
+          isTyping?: unknown;
+        };
+        const senderId =
+          typeof data.senderId === 'string' ? data.senderId : null;
+        const isTyping = data.isTyping === true;
+        if (!senderId || senderId === userId) return;
+
+        if (workspaceMode === 'chat') {
+          if (senderId !== selectedUserRef.current?.id) return;
+          if (!isTyping) {
+            setTypingUsersById((prev) => {
+              if (!(senderId in prev)) return prev;
+              const next = { ...prev };
+              delete next[senderId];
+              return next;
+            });
+            return;
+          }
+          const displayName =
+            selectedUserRef.current?.displayName || 'Kullanıcı';
+          setTypingUsersById((prev) => ({
+            ...prev,
+            [senderId]: {
+              displayName,
+              expiresAt: Date.now() + 4000,
+            },
+          }));
+          return;
+        }
+
+        if (
+          !activeConversationIdRef.current ||
+          (typeof data.conversationId === 'string' &&
+            data.conversationId !== activeConversationIdRef.current)
+        ) {
+          return;
+        }
+
+        const member = groupParticipantsRef.current.find(
+          (m) => m.id === senderId
+        );
+        if (!member) return;
+
+        if (!isTyping) {
+          setTypingUsersById((prev) => {
+            if (!(senderId in prev)) return prev;
+            const next = { ...prev };
+            delete next[senderId];
+            return next;
+          });
+          return;
+        }
+
+        setTypingUsersById((prev) => ({
+          ...prev,
+          [senderId]: {
+            displayName: member.displayName || `@${member.username}`,
+            expiresAt: Date.now() + 4000,
+          },
+        }));
+      })
+      .subscribe((status) => {
+        if (!active) return;
+        if (
+          status === 'CLOSED' ||
+          status === 'CHANNEL_ERROR' ||
+          status === 'TIMED_OUT'
+        ) {
+          setTypingUsersById({});
+        }
+      });
+
+    return () => {
+      active = false;
+      if (typingChannelRef.current === typingChannel) {
+        typingChannelRef.current = null;
+      }
+      setTypingUsersById({});
+      void client.removeChannel(typingChannel);
+    };
+  }, [session?.user?.id, workspaceMode, typingTopic]);
+
+  // Auto-expire remote typing state if sender disconnects mid-typing
+  useEffect(() => {
+    const entries = Object.entries(typingUsersById);
+    if (entries.length === 0) return;
+
+    const nextExpiryMs = Math.max(
+      150,
+      Math.min(...entries.map(([, v]) => v.expiresAt)) - Date.now()
+    );
+
+    const timer = window.setTimeout(() => {
+      const now = Date.now();
+      setTypingUsersById((prev) => {
+        let changed = false;
+        const next: typeof prev = {};
+        for (const [id, info] of Object.entries(prev)) {
+          if (info.expiresAt > now) {
+            next[id] = info;
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }, nextExpiryMs);
+
+    return () => window.clearTimeout(timer);
+  }, [typingUsersById]);
+
+  const handleTypingChange = useCallback((isTyping: boolean) => {
+    const userId = currentUserIdRef.current;
+    const channel = typingChannelRef.current;
+    if (!userId || !channel) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return;
+    }
+    void channel.send({
+      type: 'broadcast',
+      event: 'typing',
+      payload: {
+        senderId: userId,
+        conversationId: activeConversationIdRef.current,
+        isTyping,
+      },
+    });
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    if (!supabase) return;
+    if (typingChannelRef.current && session?.user?.id) {
+      void typingChannelRef.current.send({
+        type: 'broadcast',
+        event: 'typing',
+        payload: {
+          senderId: session.user.id,
+          conversationId: activeConversationIdRef.current,
+          isTyping: false,
+        },
+      });
+    }
+    if (presenceChannelRef.current) {
+      await presenceChannelRef.current.untrack();
+    }
+    await touchOwnLastSeen();
+    if (session?.user?.id) {
+      saveActiveChatSession(session.user.id, null, null);
+    }
+    await supabase.auth.signOut();
+  }, [session?.user?.id]);
+
+  const handleTabChange = useCallback((tab: ActiveTab) => {
+    setActiveTab(tab);
+    setMobileRightOpen(false);
+  }, []);
+
+  const handleSelectChat = useCallback(
+    async (chat: ChatSummary) => {
+      const userId = session?.user?.id;
+      if (!userId) return;
+
+      const userFromDirectory = chat.otherUserId
+        ? directoryUsers.find((u) => u.id === chat.otherUserId) ?? {
+            id: chat.otherUserId,
+            displayName: chat.displayName,
+            username: chat.username ?? '',
+            avatarUrl: chat.avatarUrl,
+            about: chat.otherAbout,
+            lastSeenAt: chat.otherLastSeenAt ?? null,
+            role: 'user' as const,
+            isVerified: chat.otherIsVerified ?? false,
+          }
+        : null;
+
+      setSelectedUser(userFromDirectory);
+      workspaceModeRef.current = chat.isGroup ? 'group' : 'chat';
+      setWorkspaceMode(chat.isGroup ? 'group' : 'chat');
+      setGroupParticipants([]);
+      setParticipantReceipts([]);
+      setActiveGroupDetails(
+        chat.isGroup
+          ? {
+              id: chat.id,
+              title: chat.displayName,
+              avatarUrl: chat.avatarUrl,
+              createdBy: null,
+            }
+          : null
+      );
+      setGroupInfoModalOpen(false);
+      setSendError(null);
+      setMessagesError(null);
+      activeConversationIdRef.current = chat.id;
+      setActiveConversationId(chat.id);
+      mobileRightOpenRef.current = true;
+      setMobileRightOpen(true);
+
+      saveActiveChatSession(userId, chat.id, chat.otherUserId ?? null);
+      await Promise.all([
+        loadConversationHistory(chat.id, userId, true),
+        loadConversationParticipants(chat.id),
+        ...(chat.isGroup ? [loadGroupDetails(chat.id)] : []),
+      ]);
+    },
+    [
+      directoryUsers,
+      loadConversationHistory,
+      loadConversationParticipants,
+      loadGroupDetails,
+      session?.user?.id,
+    ]
+  );
+
+  const handleOpenUserProfile = useCallback(
+    (user: UserDirectoryItem | null) => {
+      if (!user) return;
+      setProfileCardUser(user);
+    },
+    []
+  );
+
+  const handleStartChatFromProfile = useCallback(
+    async (user: UserDirectoryItem | null) => {
+      const userId = session?.user?.id;
+      setSelectedUser(user);
+      workspaceModeRef.current = 'chat';
+      setWorkspaceMode('chat');
+      setGroupParticipants([]);
+      setParticipantReceipts([]);
+      setActiveGroupDetails(null);
+      setGroupInfoModalOpen(false);
+      setActiveTab('chats');
+      setSendError(null);
+      setMessagesError(null);
+      mobileRightOpenRef.current = true;
+      setMobileRightOpen(true);
+
+      if (!user || !userId) {
+        activeConversationIdRef.current = null;
+        setActiveConversationId(null);
+        setActiveMessages([]);
+        return;
+      }
+
+      // Check already-loaded conversations first, then query Supabase
+      const existing = conversations.find(
+        (c) => !c.isGroup && c.otherUserId === user.id
+      );
+
+      let convId = existing?.id ?? null;
+      if (!convId) {
+        const lookup = await findDirectConversation(user.id);
+        if (lookup.error) {
+          setMessagesError(lookup.error);
+        }
+        convId = lookup.conversationId;
+      }
+
+      activeConversationIdRef.current = convId;
+      setActiveConversationId(convId);
+      saveActiveChatSession(userId, convId, user.id);
+
+      if (convId) {
+        await Promise.all([
+          loadConversationHistory(convId, userId, true),
+          loadConversationParticipants(convId),
+        ]);
+      } else {
+        setActiveMessages([]);
+        setMessagesLoading(false);
+      }
+    },
+    [
+      conversations,
+      loadConversationHistory,
+      loadConversationParticipants,
+      session?.user?.id,
+    ]
+  );
+
+  const handleOpenDirectChatFromCard = useCallback(
+    (user: UserDirectoryItem) => {
+      setProfileCardUser(null);
+      if (
+        workspaceMode === 'chat' &&
+        selectedUserRef.current?.id === user.id
+      ) {
+        setSelectedUser(user);
+        setActiveTab('chats');
+        mobileRightOpenRef.current = true;
+        setMobileRightOpen(true);
+        if (activeConversationIdRef.current && session?.user?.id) {
+          void markConversationRead(
+            activeConversationIdRef.current,
+            session.user.id
+          );
+          const convId = activeConversationIdRef.current;
+          setConversations((prev) =>
+            prev.map((c) => (c.id === convId ? { ...c, unreadCount: 0 } : c))
+          );
+        }
+        return;
+      }
+      void handleStartChatFromProfile(user);
+    },
+    [handleStartChatFromProfile, session?.user?.id, workspaceMode]
+  );
+
+  const handleProfileCardRefreshed = useCallback(
+    (refreshed: UserDirectoryItem) => {
+      setProfileCardUser((prev) =>
+        prev && prev.id === refreshed.id ? refreshed : prev
+      );
+      setSelectedUser((prev) =>
+        prev && prev.id === refreshed.id ? refreshed : prev
+      );
+      setDirectoryUsers((prev) =>
+        prev.map((u) => (u.id === refreshed.id ? refreshed : u))
+      );
+    },
+    []
+  );
+
+  const handleSendMessage = useCallback(
+    async (body: string): Promise<boolean> => {
+      const userId = session?.user?.id;
+      const recipientId = selectedUser?.id ?? null;
+      const currentConvId = activeConversationIdRef.current;
+
+      if (moderationStatus.activeMute) {
+        setSendError(
+          'Hesabınız geçici olarak susturuldu. Mesaj gönderemezsiniz.'
+        );
+        return false;
+      }
+
+      if (!userId || (!currentConvId && !recipientId)) {
+        setSendError('Mesaj göndermek için geçerli bir alıcı seçilmelidir.');
+        return false;
+      }
+
+      setSendError(null);
+      setSendingMessage(true);
+
+      const nowIso = new Date().toISOString();
+      const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const optimisticMsg: ChatMessageItem = {
+        id: tempId,
+        conversationId: currentConvId ?? undefined,
+        senderId: userId,
+        body,
+        createdAt: nowIso,
+        timestamp: formatMessageTime(nowIso),
+        direction: 'outgoing',
+        status: 'sending',
+      };
+
+      setActiveMessages((prev) => [...prev, optimisticMsg]);
+
+      const { message, error } = await sendPersistentMessage({
+        currentUserId: userId,
+        recipientId,
+        conversationId: currentConvId,
+        body,
+      });
+
+      setSendingMessage(false);
+
+      if (error || !message) {
+        setActiveMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setSendError(error || 'Mesaj veritabanına kaydedilemedi.');
+        return false;
+      }
+
+      const persistedItem = mapMessageRecordToItem(message, userId);
+
+      // Update conversationId immediately if this was the first message
+      if (activeConversationIdRef.current !== message.conversation_id) {
+        activeConversationIdRef.current = message.conversation_id;
+        setActiveConversationId(message.conversation_id);
+        saveActiveChatSession(userId, message.conversation_id, recipientId);
+        void loadConversationParticipants(message.conversation_id);
+      }
+
+      setActiveMessages((prev) => {
+        const withoutTemp = prev.filter((m) => m.id !== tempId);
+        if (withoutTemp.some((m) => m.id === persistedItem.id)) {
+          return withoutTemp;
+        }
+        return [...withoutTemp, persistedItem];
+      });
+
+      void refreshConversations();
+      return true;
+    },
+    [
+      loadConversationParticipants,
+      moderationStatus.activeMute,
+      refreshConversations,
+      selectedUser?.id,
+      session?.user?.id,
+    ]
+  );
+
+  const handleSendImage = useCallback(
+    async (file: File, caption: string): Promise<boolean> => {
+      const userId = session?.user?.id;
+      const recipientId = selectedUser?.id ?? null;
+      const currentConvId = activeConversationIdRef.current;
+
+      if (moderationStatus.activeMute) {
+        setSendError(
+          'Hesabınız geçici olarak susturuldu. Mesaj gönderemezsiniz.'
+        );
+        return false;
+      }
+
+      if (!userId || (!currentConvId && !recipientId)) {
+        setSendError(
+          'Fotoğraf göndermek için geçerli bir alıcı seçilmelidir.'
+        );
+        return false;
+      }
+
+      setSendError(null);
+      setUploadingImage(true);
+
+      const { message, error } = await sendDirectImageMessage({
+        currentUserId: userId,
+        recipientId,
+        conversationId: currentConvId,
+        file,
+        caption,
+      });
+
+      setUploadingImage(false);
+
+      if (error || !message) {
+        setSendError(error || 'Görsel gönderilemedi.');
+        return false;
+      }
+
+      const persistedItem = mapMessageRecordToItem(message, userId);
+
+      if (activeConversationIdRef.current !== message.conversation_id) {
+        activeConversationIdRef.current = message.conversation_id;
+        setActiveConversationId(message.conversation_id);
+        saveActiveChatSession(userId, message.conversation_id, recipientId);
+        void loadConversationParticipants(message.conversation_id);
+      }
+
+      setActiveMessages((prev) => {
+        const existingIndex = prev.findIndex((m) => m.id === persistedItem.id);
+        if (existingIndex !== -1) {
+          const existing = prev[existingIndex];
+          if (!existing.mediaUrl && persistedItem.mediaUrl) {
+            const next = [...prev];
+            next[existingIndex] = {
+              ...existing,
+              mediaUrl: persistedItem.mediaUrl,
+            };
+            return next;
+          }
+          return prev;
+        }
+        return [...prev, persistedItem];
+      });
+
+      void refreshConversations();
+      return true;
+    },
+    [
+      loadConversationParticipants,
+      moderationStatus.activeMute,
+      refreshConversations,
+      selectedUser?.id,
+      session?.user?.id,
+    ]
+  );
+
+  const handleEditMessage = useCallback(
+    async (
+      messageId: string,
+      newBody: string
+    ): Promise<{ ok: boolean; error: string | null }> => {
+      const userId = session?.user?.id;
+      if (!userId) {
+        return { ok: false, error: 'Oturum doğrulanamadı.' };
+      }
+
+      const { message, error } = await editMessage({
+        messageId,
+        body: newBody,
+      });
+
+      if (error || !message) {
+        return {
+          ok: false,
+          error: error || 'Mesaj düzenlenemedi.',
+        };
+      }
+
+      const mapped = mapMessageRecordToItem(message, userId);
+      setActiveMessages((prev) =>
+        prev.map((m) =>
+          m.id === mapped.id
+            ? {
+                ...mapped,
+                mediaUrl: mapped.mediaUrl ?? m.mediaUrl,
+              }
+            : m
+        )
+      );
+
+      void refreshConversations();
+      return { ok: true, error: null };
+    },
+    [refreshConversations, session?.user?.id]
+  );
+
+  const handleDeleteMessage = useCallback(
+    async (
+      msg: ChatMessageItem
+    ): Promise<{ ok: boolean; error: string | null }> => {
+      const userId = session?.user?.id;
+      if (!userId) {
+        return { ok: false, error: 'Oturum doğrulanamadı.' };
+      }
+
+      const { message, error } = await deleteMessageForEveryone({
+        messageId: msg.id,
+        mediaPath: msg.mediaPath,
+      });
+
+      if (error || !message) {
+        return {
+          ok: false,
+          error: error || 'Mesaj herkesten silinemedi.',
+        };
+      }
+
+      const mapped = mapMessageRecordToItem(message, userId);
+      setActiveMessages((prev) =>
+        prev.map((m) => (m.id === mapped.id ? mapped : m))
+      );
+
+      void refreshConversations();
+      return { ok: true, error: null };
+    },
+    [refreshConversations, session?.user?.id]
+  );
+
+  const handleCreateGroup = useCallback(
+    async (params: {
+      title: string;
+      memberIds: string[];
+    }): Promise<{ ok: boolean; error: string | null }> => {
+      const userId = session?.user?.id;
+      if (!userId) {
+        return { ok: false, error: 'Oturum doğrulanamadı.' };
+      }
+
+      const res = await createGroupConversation(params);
+      if (res.error || !res.conversationId) {
+        return {
+          ok: false,
+          error: res.error || 'Grup oluşturulamadı.',
+        };
+      }
+
+      setSelectedUser(null);
+      workspaceModeRef.current = 'group';
+      setWorkspaceMode('group');
+      setGroupParticipants([]);
+      setParticipantReceipts([]);
+      setActiveGroupDetails({
+        id: res.conversationId,
+        title: res.title ?? params.title.trim(),
+        avatarUrl: null,
+        createdBy: userId,
+      });
+      setGroupInfoModalOpen(false);
+      setSendError(null);
+      setMessagesError(null);
+      setMessagesLoading(false);
+      setActiveMessages([]);
+      activeConversationIdRef.current = res.conversationId;
+      setActiveConversationId(res.conversationId);
+      setActiveTab('chats');
+      mobileRightOpenRef.current = true;
+      setMobileRightOpen(true);
+
+      saveActiveChatSession(userId, res.conversationId, null);
+      await Promise.all([
+        refreshConversations(),
+        loadConversationParticipants(res.conversationId),
+        loadGroupDetails(res.conversationId),
+      ]);
+
+      return { ok: true, error: null };
+    },
+    [
+      loadConversationParticipants,
+      loadGroupDetails,
+      refreshConversations,
+      session?.user?.id,
+    ]
+  );
+
+  const handleReportMessage = useCallback(
+    async (
+      msg: ChatMessageItem,
+      reason: string
+    ): Promise<{ ok: boolean; error: string | null }> => {
+      return submitMessageReport({
+        messageId: msg.id,
+        reason,
+      });
+    },
+    []
+  );
+
+  const handleModerationMutated = useCallback(async () => {
+    const uid = currentUserIdRef.current;
+    await refreshModerationStatus();
+    if (uid) {
+      const [dirRes] = await Promise.all([
+        fetchDirectoryProfiles(uid),
+        refreshConversations(),
+      ]);
+      if (currentUserIdRef.current === uid && !dirRes.error) {
+        setDirectoryUsers(dirRes.users);
+      }
+      if (activeConversationIdRef.current) {
+        void loadConversationParticipants(activeConversationIdRef.current);
+      }
+    }
+  }, [
+    loadConversationParticipants,
+    refreshConversations,
+    refreshModerationStatus,
+  ]);
+
+  const participantsById = useMemo(() => {
+    const map: Record<string, UserDirectoryItem> = {};
+    for (const u of directoryUsers) {
+      map[u.id] = u;
+    }
+    for (const member of groupParticipants) {
+      map[member.id] = member;
+    }
+    if (ownProfile) {
+      map[ownProfile.id] = mapProfileToDirectoryItem(ownProfile);
+    }
+    return map;
+  }, [directoryUsers, groupParticipants, ownProfile]);
+
+  if (authLoading) {
+    return (
+      <div className="h-dvh w-full flex flex-col items-center justify-center gap-3 bg-slate-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100">
+        <TalkoLogo size={44} showWordmark={false} />
+        <Loader2 className="w-5 h-5 animate-spin text-[#0066FF] dark:text-blue-400" />
+      </div>
+    );
+  }
+
+  if (!session) {
+    return <AuthScreen theme={theme} onThemeChange={setTheme} />;
+  }
+
+  if (moderationLoading && !ownProfile && !moderationStatus.activeBan) {
+    return (
+      <div className="h-dvh w-full flex flex-col items-center justify-center gap-3 bg-slate-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100">
+        <TalkoLogo size={44} showWordmark={false} />
+        <Loader2 className="w-5 h-5 animate-spin text-[#0066FF] dark:text-blue-400" />
+      </div>
+    );
+  }
+
+  if (moderationStatus.activeBan) {
+    return (
+      <BannedScreen
+        ban={moderationStatus.activeBan}
+        userEmail={session.user.email ?? null}
+        onRefreshStatus={refreshModerationStatus}
+        onSignOut={handleSignOut}
+      />
+    );
+  }
+
+  const effectiveUserRole: UserRole = moderationSchemaReady
+    ? moderationStatus.role
+    : (ownProfile?.role ?? moderationStatus.role);
+  const effectiveIsVerified = moderationSchemaReady
+    ? moderationStatus.isVerified
+    : Boolean(ownProfile?.is_verified);
+  const verifiedBadgeUrl = moderationStatus.verifiedBadgeUrl;
+
+  if (staffPanelOpen && effectiveUserRole === 'admin') {
+    return (
+      <AdminPanel
+        currentUserId={session.user.id}
+        currentRole={effectiveUserRole}
+        verifiedBadgeUrl={verifiedBadgeUrl}
+        onClose={() => setStaffPanelOpen(false)}
+        onModerationMutated={handleModerationMutated}
+      />
+    );
+  }
+
+  if (staffPanelOpen && effectiveUserRole === 'moderator') {
+    return (
+      <ModeratorPanel
+        currentUserId={session.user.id}
+        currentRole={effectiveUserRole}
+        verifiedBadgeUrl={verifiedBadgeUrl}
+        onClose={() => setStaffPanelOpen(false)}
+        onModerationMutated={handleModerationMutated}
+      />
+    );
+  }
+
+  const activeChat = activeConversationId
+    ? conversations.find((c) => c.id === activeConversationId) ?? null
+    : null;
+  const hasActiveTarget = Boolean(activeConversationId || selectedUser);
+  const activeTargetUserId =
+    workspaceMode === 'chat'
+      ? (selectedUser?.id ?? activeChat?.otherUserId ?? null)
+      : null;
+  const targetIsOnline = Boolean(
+    activeTargetUserId && onlineUserIds.has(activeTargetUserId)
+  );
+  const targetIsVerified =
+    workspaceMode === 'chat'
+      ? Boolean(selectedUser?.isVerified ?? activeChat?.otherIsVerified)
+      : false;
+  const targetLastSeenAt =
+    workspaceMode === 'chat'
+      ? (selectedUser?.lastSeenAt ?? activeChat?.otherLastSeenAt ?? null)
+      : null;
+  const dmStatusInfo =
+    workspaceMode === 'chat'
+      ? formatLastSeenStatus({
+          isOnline: targetIsOnline,
+          lastSeenAt: targetLastSeenAt,
+          now: nowTick,
+        })
+      : null;
+  const typingText = formatTypingIndicator({
+    mode: workspaceMode,
+    typingUsers: Object.entries(typingUsersById).map(([id, info]) => ({
+      id,
+      displayName: info.displayName,
+    })),
+  });
+  const resolvedTargetTitle =
+    workspaceMode === 'group'
+      ? (activeGroupDetails && activeGroupDetails.id === activeConversationId
+          ? activeGroupDetails.title
+          : activeChat?.displayName) || 'Grup Sohbeti'
+      : selectedUser?.displayName ?? activeChat?.displayName;
+  const resolvedTargetSubtitle =
+    workspaceMode === 'group'
+      ? groupParticipants.length > 0
+        ? `${groupParticipants.length} üye`
+        : 'Grup sohbeti'
+      : dmStatusInfo?.label;
+  const resolvedTargetAvatarUrl =
+    workspaceMode === 'chat'
+      ? (selectedUser?.avatarUrl ?? activeChat?.avatarUrl ?? null)
+      : activeGroupDetails && activeGroupDetails.id === activeConversationId
+        ? activeGroupDetails.avatarUrl
+        : (activeChat?.avatarUrl ?? null);
+  const resolvedTargetKey =
+    workspaceMode === 'group'
+      ? activeConversationId
+      : (selectedUser?.id ?? activeConversationId ?? null);
+
+  return (
+    <div className="h-dvh w-full flex overflow-hidden bg-slate-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 transition-colors">
+      {/* Left Sidebar: 2-Tab Navigation (Sohbetler & Kullanıcılar) */}
+      <aside
+        aria-label={activeTab === 'chats' ? 'Sohbetler' : 'Kullanıcılar'}
+        className={`w-full md:w-80 lg:w-96 md:shrink-0 h-full min-h-0 md:border-r md:border-gray-200 dark:md:border-gray-800 bg-white dark:bg-gray-900 flex flex-col ${
+          mobileRightOpen ? 'hidden md:flex' : 'flex pb-14 md:pb-0'
+        }`}
+      >
+        <div className="flex-1 min-h-0 flex flex-col">
+          {activeTab === 'chats' ? (
+            <ChatsPanel
+              chats={conversations}
+              selectedChatId={activeConversationId}
+              onlineUserIds={onlineUserIds}
+              loading={conversationsLoading}
+              error={conversationsError}
+              ownProfile={ownProfile}
+              userRole={effectiveUserRole}
+              verifiedBadgeUrl={verifiedBadgeUrl}
+              searchQuery={chatSearch}
+              onSearchChange={setChatSearch}
+              onOpenUsers={() => handleTabChange('users')}
+              onOpenNewGroup={() => setActiveModal('new-group')}
+              onOpenOwnProfile={() => setOwnProfileOpen(true)}
+              onOpenStaffPanel={
+                effectiveUserRole === 'admin' ||
+                effectiveUserRole === 'moderator'
+                  ? () => setStaffPanelOpen(true)
+                  : undefined
+              }
+              onSelectChat={(chat) => void handleSelectChat(chat)}
+            />
+          ) : (
+            <UsersPanel
+              users={directoryUsers}
+              ownProfile={ownProfile}
+              userRole={effectiveUserRole}
+              verifiedBadgeUrl={verifiedBadgeUrl}
+              onlineUserIds={onlineUserIds}
+              loading={directoryLoading}
+              error={directoryError}
+              onOpenOwnProfile={() => setOwnProfileOpen(true)}
+              onOpenStaffPanel={
+                effectiveUserRole === 'admin' ||
+                effectiveUserRole === 'moderator'
+                  ? () => setStaffPanelOpen(true)
+                  : undefined
+              }
+              onSelectUserProfile={handleOpenUserProfile}
+            />
+          )}
+        </div>
+
+        <div className="hidden md:block pb-3 border-t border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900">
+          <SidebarTabSwitcher
+            activeTab={activeTab}
+            onTabChange={handleTabChange}
+          />
+        </div>
+      </aside>
+
+      {/* Right Main Area */}
+      <main
+        className={`flex-1 min-w-0 h-full min-h-0 flex-col ${
+          mobileRightOpen ? 'flex' : 'hidden md:flex'
+        }`}
+      >
+        <ChatWorkspace
+          mode={workspaceMode}
+          hasTarget={hasActiveTarget}
+          currentUserId={session.user.id}
+          targetKey={resolvedTargetKey}
+          targetTitle={resolvedTargetTitle}
+          targetSubtitle={resolvedTargetSubtitle}
+          targetAvatarUrl={resolvedTargetAvatarUrl}
+          targetIsOnline={targetIsOnline}
+          targetIsVerified={targetIsVerified}
+          verifiedBadgeUrl={verifiedBadgeUrl}
+          activeMute={moderationStatus.activeMute}
+          typingText={typingText}
+          messages={activeMessages}
+          messagesLoading={messagesLoading}
+          messagesError={messagesError}
+          sendError={sendError}
+          sending={sendingMessage}
+          uploadingImage={uploadingImage}
+          participantsById={participantsById}
+          participantReceipts={participantReceipts}
+          onlineUserIds={onlineUserIds}
+          onSendMessage={handleSendMessage}
+          onSendImage={handleSendImage}
+          onEditMessage={handleEditMessage}
+          onDeleteMessage={handleDeleteMessage}
+          onReportMessage={
+            moderationSchemaReady ? handleReportMessage : undefined
+          }
+          onTypingChange={handleTypingChange}
+          onOpenTargetProfile={
+            workspaceMode === 'group' && activeConversationId
+              ? () => {
+                  setGroupInfoModalOpen(true);
+                  void loadGroupDetails(activeConversationId);
+                  void loadConversationParticipants(activeConversationId);
+                }
+              : workspaceMode === 'chat' && selectedUser
+                ? () => setProfileCardUser(selectedUser)
+                : undefined
+          }
+          onOpenMemberProfile={(member) => setProfileCardUser(member)}
+          onBackMobile={() => setMobileRightOpen(false)}
+          onOpenUsers={() => handleTabChange('users')}
+        />
+      </main>
+
+      <MobileBottomNav
+        activeTab={activeTab}
+        onTabChange={handleTabChange}
+        hideMobileBar={mobileRightOpen}
+      />
+
+      <GroupInfoModal
+        open={groupInfoModalOpen && workspaceMode === 'group'}
+        conversationId={activeConversationId}
+        groupTitle={resolvedTargetTitle || 'Grup Sohbeti'}
+        groupAvatarUrl={resolvedTargetAvatarUrl ?? null}
+        createdBy={
+          activeGroupDetails && activeGroupDetails.id === activeConversationId
+            ? activeGroupDetails.createdBy
+            : null
+        }
+        members={groupParticipants}
+        directoryUsers={directoryUsers}
+        onlineUserIds={onlineUserIds}
+        verifiedBadgeUrl={verifiedBadgeUrl}
+        currentUserId={session.user.id}
+        onClose={() => setGroupInfoModalOpen(false)}
+        onSelectMember={(member) => {
+          setGroupInfoModalOpen(false);
+          setProfileCardUser(member);
+        }}
+        onGroupUpdated={async (updated) => {
+          setActiveGroupDetails(updated);
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === updated.id
+                ? {
+                    ...c,
+                    displayName: updated.title,
+                    avatarUrl: updated.avatarUrl,
+                  }
+                : c
+            )
+          );
+          await refreshConversations();
+        }}
+        onMembersChanged={async () => {
+          if (activeConversationId) {
+            await Promise.all([
+              loadConversationParticipants(activeConversationId),
+              loadGroupDetails(activeConversationId),
+            ]);
+          }
+          await refreshConversations();
+        }}
+        onLeftGroup={(leftConvId) => {
+          exitRemovedOrLeftGroup(leftConvId);
+          void refreshConversations();
+        }}
+      />
+
+      <UserProfileCardModal
+        open={Boolean(profileCardUser)}
+        user={profileCardUser}
+        isOnline={Boolean(
+          profileCardUser && onlineUserIds.has(profileCardUser.id)
+        )}
+        verifiedBadgeUrl={verifiedBadgeUrl}
+        onClose={() => setProfileCardUser(null)}
+        onOpenDirectChat={handleOpenDirectChatFromCard}
+        onProfileRefreshed={handleProfileCardRefreshed}
+      />
+
+      <OwnProfileModal
+        open={ownProfileOpen}
+        onClose={() => setOwnProfileOpen(false)}
+        userId={session.user.id}
+        userEmail={session.user.email ?? null}
+        profile={ownProfile}
+        profileError={ownProfileError}
+        userRole={effectiveUserRole}
+        isVerified={effectiveIsVerified}
+        verifiedBadgeUrl={verifiedBadgeUrl}
+        onProfileUpdated={setOwnProfile}
+        onOpenStaffPanel={
+          effectiveUserRole === 'admin' || effectiveUserRole === 'moderator'
+            ? () => setStaffPanelOpen(true)
+            : undefined
+        }
+        theme={theme}
+        onThemeChange={setTheme}
+        onSignOut={handleSignOut}
+      />
+
+      <ActionSheetModal
+        modal={activeModal}
+        users={directoryUsers}
+        verifiedBadgeUrl={verifiedBadgeUrl}
+        onClose={() => setActiveModal(null)}
+        onCreateGroup={handleCreateGroup}
+      />
+    </div>
+  );
+}

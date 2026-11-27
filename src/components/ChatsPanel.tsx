@@ -1,0 +1,307 @@
+import React, { useMemo } from 'react';
+import {
+  AlertCircle,
+  Loader2,
+  MessageCircle,
+  MessageSquarePlus,
+  Plus,
+  Search,
+  Shield,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import type { ChatSummary, ProfileRecord, UserRole } from '../types/talko';
+import { PresenceDot } from './PresenceDot';
+import { TalkoLogo } from './TalkoLogo';
+import { UserAvatar } from './UserAvatar';
+import { VerifiedBadge } from './VerifiedBadge';
+
+interface ChatsPanelProps {
+  chats: ChatSummary[];
+  selectedChatId?: string | null;
+  onlineUserIds?: Set<string>;
+  loading?: boolean;
+  error?: string | null;
+  ownProfile: ProfileRecord | null;
+  userRole?: UserRole;
+  verifiedBadgeUrl?: string | null;
+  searchQuery: string;
+  onSearchChange: (value: string) => void;
+  onOpenUsers: () => void;
+  onOpenNewGroup: () => void;
+  onOpenOwnProfile: () => void;
+  onOpenStaffPanel?: () => void;
+  onSelectChat: (chat: ChatSummary) => void;
+}
+
+export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
+  ({
+    chats,
+    selectedChatId,
+    onlineUserIds,
+    loading = false,
+    error = null,
+    ownProfile,
+    userRole = 'user',
+    verifiedBadgeUrl = null,
+    searchQuery,
+    onSearchChange,
+    onOpenUsers,
+    onOpenNewGroup,
+    onOpenOwnProfile,
+    onOpenStaffPanel,
+    onSelectChat,
+  }) => {
+    const normalizedQuery = searchQuery.trim().toLocaleLowerCase('tr-TR');
+    const filteredChats = useMemo(
+      () =>
+        normalizedQuery
+          ? chats.filter(
+              (chat) =>
+                chat.displayName
+                  .toLocaleLowerCase('tr-TR')
+                  .includes(normalizedQuery) ||
+                (chat.username ?? '')
+                  .toLocaleLowerCase('tr-TR')
+                  .includes(normalizedQuery) ||
+                (chat.lastMessagePreview ?? '')
+                  .toLocaleLowerCase('tr-TR')
+                  .includes(normalizedQuery)
+            )
+          : chats,
+      [chats, normalizedQuery]
+    );
+
+    const isStaff = userRole === 'admin' || userRole === 'moderator';
+
+    return (
+      <section
+        aria-label="Sohbetler"
+        className="flex flex-col h-full min-h-0 bg-white dark:bg-gray-900 transition-colors"
+      >
+        {/* Header */}
+        <header className="h-14 shrink-0 px-3 sm:px-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between gap-1.5">
+          <TalkoLogo size={28} showWordmark />
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isStaff && onOpenStaffPanel && (
+              <button
+                type="button"
+                onClick={onOpenStaffPanel}
+                aria-label={
+                  userRole === 'admin' ? 'Yönetici Paneli' : 'Moderatör Paneli'
+                }
+                title={
+                  userRole === 'admin' ? 'Yönetici Paneli' : 'Moderatör Paneli'
+                }
+                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-gray-900 hover:bg-gray-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {userRole === 'admin' ? (
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Shield className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>{userRole === 'admin' ? 'Yönetim' : 'Mod'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenNewGroup}
+              aria-label="Yeni grup"
+              title="Yeni grup"
+              className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/50 dark:hover:bg-blue-900/50 text-[#0066FF] dark:text-blue-400 text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>Yeni Grup</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenOwnProfile}
+              aria-label="Profilim ve tema ayarları"
+              title={ownProfile?.display_name || 'Profilim'}
+              className="w-10 h-10 rounded-full bg-blue-100 hover:bg-blue-200 dark:bg-blue-900/40 dark:hover:bg-blue-900/70 text-[#0066FF] dark:text-blue-400 flex items-center justify-center transition-colors cursor-pointer shrink-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
+            >
+              <UserAvatar
+                src={ownProfile?.avatar_url}
+                alt={ownProfile?.display_name || 'Profilim'}
+                iconClassName="w-5 h-5"
+              />
+            </button>
+          </div>
+        </header>
+
+        {/* Title & Search */}
+        <div className="px-4 pt-3.5 pb-3 space-y-2.5 shrink-0 border-b border-gray-100 dark:border-gray-800">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="font-display text-lg font-bold tracking-tight text-gray-900 dark:text-white">
+              Sohbetler
+            </h1>
+            <button
+              type="button"
+              onClick={onOpenUsers}
+              className="min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-semibold text-[#0066FF] dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <MessageSquarePlus className="w-3.5 h-3.5 shrink-0" />
+              <span>Sohbet Başlat</span>
+            </button>
+          </div>
+
+          <div className="relative flex items-center">
+            <Search
+              className="w-4 h-4 text-gray-400 dark:text-gray-500 absolute left-3.5 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Sohbetlerde ara..."
+              aria-label="Sohbetlerde ara"
+              className="w-full h-11 pl-10 pr-10 rounded-xl bg-gray-50 dark:bg-gray-800 border border-transparent text-sm text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:outline-none focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] transition-all"
+            />
+            {searchQuery.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                aria-label="Aramayı temizle"
+                className="min-w-[44px] min-h-[44px] absolute right-0 flex items-center justify-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Scrollable Chat List */}
+        <div className="flex-1 min-h-0 overflow-y-auto talko-scroll p-2.5 space-y-3">
+          {loading && chats.length === 0 ? (
+            <div className="py-10 flex flex-col items-center justify-center gap-2 text-gray-500 dark:text-gray-400">
+              <Loader2 className="w-5 h-5 animate-spin text-[#0066FF] dark:text-blue-400" />
+              <span className="text-xs">Sohbetler yükleniyor...</span>
+            </div>
+          ) : error && chats.length === 0 ? (
+            <div className="rounded-2xl border border-amber-200 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-950/30 p-4 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-300 mx-1">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{error}</span>
+            </div>
+          ) : filteredChats.length > 0 ? (
+            <div className="space-y-1">
+              {error && (
+                <div className="rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-950/30 p-2.5 mb-2 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{error}</span>
+                </div>
+              )}
+              {filteredChats.map((chat) => {
+                const isSelected = selectedChatId === chat.id;
+                return (
+                  <button
+                    key={chat.id}
+                    type="button"
+                    onClick={() => onSelectChat(chat)}
+                    className={`w-full flex items-center gap-3 p-3 rounded-xl transition-colors text-left min-w-0 cursor-pointer ${
+                      isSelected
+                        ? 'bg-blue-50 dark:bg-blue-950/40'
+                        : 'hover:bg-gray-50 dark:hover:bg-gray-800/40'
+                    }`}
+                  >
+                    <div className="relative shrink-0">
+                      <div
+                        className={`w-12 h-12 bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center overflow-hidden ${
+                          chat.isGroup ? 'rounded-2xl' : 'rounded-full'
+                        }`}
+                      >
+                        <UserAvatar
+                          src={chat.avatarUrl}
+                          alt={chat.displayName}
+                          isGroup={chat.isGroup}
+                          iconClassName="w-5 h-5"
+                        />
+                      </div>
+                      {!chat.isGroup && chat.otherUserId && (
+                        <PresenceDot
+                          isOnline={Boolean(onlineUserIds?.has(chat.otherUserId))}
+                          size="sm"
+                          className="absolute -bottom-0.5 -right-0.5"
+                        />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between mb-0.5 min-w-0">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <p
+                            className={`font-semibold text-sm truncate ${
+                              isSelected
+                                ? 'text-[#0066FF] dark:text-blue-300'
+                                : 'text-gray-900 dark:text-gray-100'
+                            }`}
+                          >
+                            {chat.displayName}
+                          </p>
+                          {!chat.isGroup && (
+                            <VerifiedBadge
+                              isVerified={chat.otherIsVerified}
+                              badgeUrl={verifiedBadgeUrl}
+                              size="xs"
+                            />
+                          )}
+                        </div>
+                        <span className="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap ml-2 shrink-0 tabular-nums">
+                          {chat.lastMessageAt ?? ''}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs text-gray-500 dark:text-gray-400 truncate min-w-0">
+                          {chat.lastMessagePreview ??
+                            (chat.isGroup ? 'Henüz mesaj yok' : '')}
+                        </p>
+                        {chat.unreadCount > 0 && (
+                          <span
+                            aria-label={`${chat.unreadCount} okunmamış mesaj`}
+                            className="w-2.5 h-2.5 rounded-full bg-[#0066FF] dark:bg-blue-400 shrink-0"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="space-y-3 px-1">
+              <div className="rounded-2xl border border-gray-100 dark:border-gray-800 bg-gray-50 dark:bg-gray-800/40 p-5 text-center space-y-3">
+                <div className="w-11 h-11 rounded-2xl bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center mx-auto">
+                  <MessageCircle className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h2 className="font-display text-sm font-semibold text-gray-900 dark:text-white">
+                    {normalizedQuery ? 'Sohbet bulunamadı.' : 'Henüz sohbet yok'}
+                  </h2>
+                  <p className="text-xs leading-relaxed text-gray-500 dark:text-gray-400 max-w-[28ch] mx-auto">
+                    {normalizedQuery
+                      ? 'Farklı bir ifade ile aramayı deneyin.'
+                      : 'Özel ve grup sohbetleriniz burada listelenir.'}
+                  </p>
+                </div>
+                {!normalizedQuery && (
+                  <button
+                    type="button"
+                    onClick={onOpenUsers}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <MessageSquarePlus className="w-4 h-4" />
+                    <span>Kullanıcı Bul</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+);
+
+ChatsPanel.displayName = 'ChatsPanel';

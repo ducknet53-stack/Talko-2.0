@@ -1,0 +1,1400 @@
+import type {
+  ChatMessageItem,
+  ChatSummary,
+  ConversationParticipantReceipt,
+  MessageRecord,
+  ProfileRecord,
+  UserDirectoryItem,
+} from '../types/talko';
+import {
+  AVATARS_BUCKET,
+  CHAT_MEDIA_BUCKET,
+  extractStorageObjectPath,
+  mapStorageError,
+  validateImageFile,
+} from './media';
+import { logSupabaseError, mapProfileToDirectoryItem } from './profiles';
+import { supabase } from './supabase';
+
+const LEGACY_MESSAGE_SELECT_FIELDS =
+  'id, conversation_id, sender_id, body, message_type, media_path, media_url, media_mime, media_size, created_at';
+
+const MESSAGE_SELECT_FIELDS =
+  'id, conversation_id, sender_id, body, message_type, media_path, media_url, media_mime, media_size, edited_at, deleted_at, deleted_by, created_at';
+
+const SIGNED_URL_TTL_SECONDS = 3600;
+
+interface ConversationRpcRow {
+  conversation_id: string;
+  is_group: boolean;
+  title: string | null;
+  avatar_url: string | null;
+  other_user_id: string | null;
+  other_display_name: string | null;
+  other_username: string | null;
+  other_avatar_url: string | null;
+  other_about: string | null;
+  other_last_seen_at?: string | null;
+  other_is_verified?: boolean | null;
+  last_message_text: string | null;
+  last_message_at: string | null;
+  last_message_sender_id: string | null;
+  unread_count: number | string | null;
+}
+
+export function formatMessageTime(isoDate: string): string {
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return parsed.toLocaleTimeString('tr-TR', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export function formatChatListTime(isoDate: string | null): string | null {
+  if (!isoDate) return null;
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+
+  const now = new Date();
+  const sameDay =
+    parsed.getFullYear() === now.getFullYear() &&
+    parsed.getMonth() === now.getMonth() &&
+    parsed.getDate() === now.getDate();
+
+  if (sameDay) {
+    return formatMessageTime(isoDate);
+  }
+
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday =
+    parsed.getFullYear() === yesterday.getFullYear() &&
+    parsed.getMonth() === yesterday.getMonth() &&
+    parsed.getDate() === yesterday.getDate();
+
+  if (isYesterday) {
+    return 'Dün';
+  }
+
+  return parsed.toLocaleDateString('tr-TR', {
+    day: '2-digit',
+    month: '2-digit',
+  });
+}
+
+export function mapMessageRecordToItem(
+  record: MessageRecord,
+  currentUserId: string
+): ChatMessageItem {
+  const isOutgoing = record.sender_id === currentUserId;
+  const isDeleted = Boolean(record.deleted_at);
+  const inferredType =
+    record.message_type ??
+    (!isDeleted && (record.media_path || record.media_url) ? 'image' : 'text');
+  return {
+    id: record.id,
+    conversationId: record.conversation_id,
+    senderId: record.sender_id,
+    body: isDeleted ? '' : (record.body ?? ''),
+    messageType: inferredType,
+    mediaPath: isDeleted ? null : (record.media_path ?? null),
+    mediaUrl: isDeleted ? null : (record.media_url ?? null),
+    mediaMime: isDeleted ? null : (record.media_mime ?? null),
+    mediaSize: isDeleted ? null : (record.media_size ?? null),
+    createdAt: record.created_at,
+    editedAt: isDeleted ? null : (record.edited_at ?? null),
+    deletedAt: record.deleted_at ?? null,
+    deletedBy: record.deleted_by ?? null,
+    timestamp: formatMessageTime(record.created_at),
+    direction: isOutgoing ? 'outgoing' : 'incoming',
+    status: isOutgoing ? 'sent' : undefined,
+  };
+}
+
+export async function resolveChatMediaSignedUrl(
+  mediaPath: string | null | undefined
+): Promise<string | null> {
+  if (!supabase || !mediaPath) return null;
+  try {
+    const { data, error } = await supabase.storage
+      .from(CHAT_MEDIA_BUCKET)
+      .createSignedUrl(mediaPath, SIGNED_URL_TTL_SECONDS);
+
+    if (error) {
+      logSupabaseError('resolveChatMediaSignedUrl', error);
+      return null;
+    }
+
+    return data?.signedUrl ?? null;
+  } catch (err) {
+    logSupabaseError('resolveChatMediaSignedUrl exception', err);
+    return null;
+  }
+}
+
+async function attachSignedUrlsToRecords(
+  records: MessageRecord[]
+): Promise<MessageRecord[]> {
+  if (!supabase || records.length === 0) return records;
+
+  const uniquePaths = Array.from(
+    new Set(
+      records
+        .map((rec) => rec.media_path?.trim())
+        .filter((path): path is string => Boolean(path))
+    )
+  );
+
+  if (uniquePaths.length === 0) return records;
+
+  try {
+    const { data, error } = await supabase.storage
+      .from(CHAT_MEDIA_BUCKET)
+      .createSignedUrls(uniquePaths, SIGNED_URL_TTL_SECONDS);
+
+    if (error) {
+      logSupabaseError('createSignedUrls', error);
+      return records;
+    }
+
+    const signedByPath = new Map<string, string>();
+    for (const item of data ?? []) {
+      if (item.path && item.signedUrl) {
+        signedByPath.set(item.path, item.signedUrl);
+      }
+    }
+
+    return records.map((rec) => {
+      const path = rec.media_path?.trim();
+      if (!path) return rec;
+      const signedUrl = signedByPath.get(path);
+      return signedUrl ? { ...rec, media_url: signedUrl } : rec;
+    });
+  } catch (err) {
+    logSupabaseError('attachSignedUrlsToRecords exception', err);
+    return records;
+  }
+}
+
+function mapSchemaOrDbError(
+  error: { code?: string; message?: string },
+  fallback: string
+): string {
+  const msg = (error.message ?? '').toLowerCase();
+  if (
+    error.code === '42P01' ||
+    error.code === '42883' ||
+    error.code === 'PGRST202' ||
+    msg.includes('does not exist') ||
+    msg.includes('could not find the function')
+  ) {
+    return 'Mesajlaşma tabloları veya fonksiyonları veritabanında bulunamadı. Lütfen güncel supabase/schema.sql betiğini Supabase SQL Editor’da çalıştırın.';
+  }
+  return error.message ? `${fallback} (${error.message})` : fallback;
+}
+
+export async function fetchMyConversations(): Promise<{
+  chats: ChatSummary[];
+  error: string | null;
+}> {
+  if (!supabase) {
+    return {
+      chats: [],
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('list_my_conversations');
+
+    if (error) {
+      logSupabaseError('list_my_conversations', error);
+      return {
+        chats: [],
+        error: mapSchemaOrDbError(error, 'Sohbet listesi yüklenemedi.'),
+      };
+    }
+
+    const rows = (data as ConversationRpcRow[] | null) ?? [];
+    const chats: ChatSummary[] = rows.map((row) => {
+      const displayName = row.is_group
+        ? row.title?.trim() || 'Grup Sohbeti'
+        : row.other_display_name?.trim() ||
+          row.other_username?.trim() ||
+          'Kullanıcı';
+
+      return {
+        id: row.conversation_id,
+        isGroup: row.is_group,
+        displayName,
+        username: row.is_group ? undefined : (row.other_username ?? undefined),
+        otherUserId: row.is_group ? null : row.other_user_id,
+        otherAbout: row.is_group ? null : row.other_about,
+        otherLastSeenAt: row.is_group ? null : (row.other_last_seen_at ?? null),
+        otherIsVerified: row.is_group ? false : Boolean(row.other_is_verified),
+        avatarUrl: row.is_group ? row.avatar_url : row.other_avatar_url,
+        lastMessagePreview: row.last_message_text,
+        lastMessageAt: formatChatListTime(row.last_message_at),
+        lastMessageAtIso: row.last_message_at,
+        unreadCount: Number(row.unread_count ?? 0),
+      };
+    });
+
+    return { chats, error: null };
+  } catch (err) {
+    logSupabaseError('list_my_conversations exception', err);
+    return {
+      chats: [],
+      error: 'Sohbet listesi yüklenirken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function findDirectConversation(otherUserId: string): Promise<{
+  conversationId: string | null;
+  error: string | null;
+}> {
+  if (!supabase) {
+    return {
+      conversationId: null,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('find_direct_conversation', {
+      p_other_user_id: otherUserId,
+    });
+
+    if (error) {
+      logSupabaseError('find_direct_conversation', error);
+      return {
+        conversationId: null,
+        error: mapSchemaOrDbError(error, 'Sohbet kontrolü yapılamadı.'),
+      };
+    }
+
+    return { conversationId: (data as string | null) ?? null, error: null };
+  } catch (err) {
+    logSupabaseError('find_direct_conversation exception', err);
+    return {
+      conversationId: null,
+      error: 'Sohbet bilgisi alınırken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function fetchConversationMessages(
+  conversationId: string,
+  currentUserId: string
+): Promise<{ messages: ChatMessageItem[]; error: string | null }> {
+  if (!supabase) {
+    return {
+      messages: [],
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  try {
+    let rawRecords: MessageRecord[] = [];
+    const primaryRes = await supabase
+      .from('messages')
+      .select(MESSAGE_SELECT_FIELDS)
+      .eq('conversation_id', conversationId)
+      .order('created_at', { ascending: true })
+      .limit(200);
+
+    if (primaryRes.error) {
+      if (
+        isMissingRpcOrColumnError(primaryRes.error, 'edited_at') ||
+        isMissingRpcOrColumnError(primaryRes.error, 'deleted_at')
+      ) {
+        const fallbackRes = await supabase
+          .from('messages')
+          .select(LEGACY_MESSAGE_SELECT_FIELDS)
+          .eq('conversation_id', conversationId)
+          .order('created_at', { ascending: true })
+          .limit(200);
+
+        if (fallbackRes.error) {
+          logSupabaseError('fetchConversationMessages fallback', fallbackRes.error);
+          return {
+            messages: [],
+            error: mapSchemaOrDbError(
+              fallbackRes.error,
+              'Mesaj geçmişi yüklenemedi.'
+            ),
+          };
+        }
+        rawRecords = (fallbackRes.data as MessageRecord[] | null) ?? [];
+      } else {
+        logSupabaseError('fetchConversationMessages', primaryRes.error);
+        return {
+          messages: [],
+          error: mapSchemaOrDbError(
+            primaryRes.error,
+            'Mesaj geçmişi yüklenemedi.'
+          ),
+        };
+      }
+    } else {
+      rawRecords = (primaryRes.data as MessageRecord[] | null) ?? [];
+    }
+
+    const hydratedRecords = await attachSignedUrlsToRecords(rawRecords);
+
+    return {
+      messages: hydratedRecords.map((rec) =>
+        mapMessageRecordToItem(rec, currentUserId)
+      ),
+      error: null,
+    };
+  } catch (err) {
+    logSupabaseError('fetchConversationMessages exception', err);
+    return {
+      messages: [],
+      error: 'Mesajlar yüklenirken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function sendPersistentMessage(params: {
+  currentUserId: string;
+  recipientId?: string | null;
+  conversationId?: string | null;
+  body: string;
+}): Promise<{ message: MessageRecord | null; error: string | null }> {
+  if (!supabase) {
+    return {
+      message: null,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  const trimmed = params.body.trim();
+  if (!trimmed || trimmed.length > 4000) {
+    return {
+      message: null,
+      error: 'Mesaj 1 ile 4000 karakter arasında olmalıdır.',
+    };
+  }
+
+  try {
+    if (params.conversationId) {
+      const { data, error } = await supabase
+        .from('messages')
+        .insert({
+          conversation_id: params.conversationId,
+          sender_id: params.currentUserId,
+          body: trimmed,
+          message_type: 'text',
+        })
+        .select(LEGACY_MESSAGE_SELECT_FIELDS)
+        .single();
+
+      if (error) {
+        logSupabaseError('sendMessage insert', error);
+        return {
+          message: null,
+          error: mapSchemaOrDbError(error, 'Mesaj gönderilemedi.'),
+        };
+      }
+
+      return { message: data as MessageRecord, error: null };
+    }
+
+    if (!params.recipientId) {
+      return {
+        message: null,
+        error: 'Mesaj göndermek için bir alıcı seçilmelidir.',
+      };
+    }
+
+    const { data, error } = await supabase.rpc('send_direct_message', {
+      p_recipient_id: params.recipientId,
+      p_body: trimmed,
+    });
+
+    if (error) {
+      logSupabaseError('send_direct_message', error);
+      return {
+        message: null,
+        error: mapSchemaOrDbError(error, 'Mesaj gönderilemedi.'),
+      };
+    }
+
+    const record = (Array.isArray(data) ? data[0] : data) as
+      | MessageRecord
+      | undefined;
+
+    if (!record?.id) {
+      return {
+        message: null,
+        error: 'Mesaj kaydedildi ancak sunucu yanıtı doğrulanamadı.',
+      };
+    }
+
+    return { message: record, error: null };
+  } catch (err) {
+    logSupabaseError('sendPersistentMessage exception', err);
+    return {
+      message: null,
+      error: 'Mesaj gönderilirken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function sendDirectImageMessage(params: {
+  currentUserId: string;
+  recipientId?: string | null;
+  conversationId?: string | null;
+  file: File;
+  caption?: string;
+}): Promise<{ message: MessageRecord | null; error: string | null }> {
+  if (!supabase) {
+    return {
+      message: null,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  const validation = validateImageFile(params.file);
+  if (!validation.valid || !validation.mimeType || !validation.extension) {
+    return {
+      message: null,
+      error: validation.error || 'Geçersiz görsel dosyası.',
+    };
+  }
+
+  const trimmedCaption = (params.caption ?? '').trim();
+  if (trimmedCaption.length > 4000) {
+    return {
+      message: null,
+      error: 'Görsel açıklaması en fazla 4000 karakter olabilir.',
+    };
+  }
+
+  try {
+    let targetConversationId = params.conversationId ?? null;
+
+    if (!targetConversationId) {
+      if (!params.recipientId) {
+        return {
+          message: null,
+          error: 'Görsel göndermek için bir alıcı seçilmelidir.',
+        };
+      }
+
+      const { data: convData, error: convError } = await supabase.rpc(
+        'get_or_create_direct_conversation',
+        { p_recipient_id: params.recipientId }
+      );
+
+      if (convError || typeof convData !== 'string' || !convData) {
+        logSupabaseError('get_or_create_direct_conversation', convError);
+        return {
+          message: null,
+          error: mapSchemaOrDbError(
+            convError ?? {},
+            'Sohbet kanalı hazırlanamadı.'
+          ),
+        };
+      }
+
+      targetConversationId = convData;
+    }
+
+    const randomSuffix = Math.random().toString(36).slice(2, 8);
+    const objectPath = `${targetConversationId}/${params.currentUserId}/img-${Date.now()}-${randomSuffix}.${validation.extension}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from(CHAT_MEDIA_BUCKET)
+      .upload(objectPath, params.file, {
+        contentType: validation.mimeType,
+        cacheControl: '3600',
+        upsert: false,
+      });
+
+    if (uploadError) {
+      logSupabaseError('sendDirectImageMessage storage', uploadError);
+      return {
+        message: null,
+        error: mapStorageError(uploadError, 'Görsel yüklenemedi.'),
+      };
+    }
+
+    const { data: inserted, error: insertError } = await supabase
+      .from('messages')
+      .insert({
+        conversation_id: targetConversationId,
+        sender_id: params.currentUserId,
+        body: trimmedCaption,
+        message_type: 'image',
+        media_path: objectPath,
+        media_mime: validation.mimeType,
+        media_size: params.file.size,
+      })
+      .select(LEGACY_MESSAGE_SELECT_FIELDS)
+      .single();
+
+    if (insertError || !inserted) {
+      logSupabaseError('sendDirectImageMessage insert', insertError);
+      // Rollback uploaded file so orphaned images do not linger in private bucket
+      await supabase.storage.from(CHAT_MEDIA_BUCKET).remove([objectPath]);
+      return {
+        message: null,
+        error: mapSchemaOrDbError(
+          insertError ?? {},
+          'Görsel mesajı veritabanına kaydedilemedi.'
+        ),
+      };
+    }
+
+    const record = inserted as MessageRecord;
+    const signedUrl = await resolveChatMediaSignedUrl(objectPath);
+
+    return {
+      message: {
+        ...record,
+        media_url: signedUrl ?? record.media_url ?? null,
+      },
+      error: null,
+    };
+  } catch (err) {
+    logSupabaseError('sendDirectImageMessage exception', err);
+    return {
+      message: null,
+      error: 'Görsel gönderilirken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function editMessage(params: {
+  messageId: string;
+  body: string;
+}): Promise<{ message: MessageRecord | null; error: string | null }> {
+  if (!supabase) {
+    return {
+      message: null,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  const trimmed = params.body.trim();
+  if (trimmed.length > 4000) {
+    return {
+      message: null,
+      error: 'Mesaj en fazla 4000 karakter olabilir.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('edit_message', {
+      p_message_id: params.messageId,
+      p_body: trimmed,
+    });
+
+    if (error) {
+      logSupabaseError('edit_message', error);
+      return {
+        message: null,
+        error: mapSchemaOrDbError(error, 'Mesaj düzenlenemedi.'),
+      };
+    }
+
+    const record = (Array.isArray(data) ? data[0] : data) as
+      | MessageRecord
+      | undefined;
+
+    if (!record?.id) {
+      return {
+        message: null,
+        error: 'Mesaj güncellendi ancak sunucu yanıtı doğrulanamadı.',
+      };
+    }
+
+    return { message: record, error: null };
+  } catch (err) {
+    logSupabaseError('editMessage exception', err);
+    return {
+      message: null,
+      error: 'Mesaj düzenlenirken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function deleteMessageForEveryone(params: {
+  messageId: string;
+  mediaPath?: string | null;
+}): Promise<{ message: MessageRecord | null; error: string | null }> {
+  if (!supabase) {
+    return {
+      message: null,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('delete_message_for_everyone', {
+      p_message_id: params.messageId,
+    });
+
+    if (error) {
+      logSupabaseError('delete_message_for_everyone', error);
+      return {
+        message: null,
+        error: mapSchemaOrDbError(error, 'Mesaj herkesten silinemedi.'),
+      };
+    }
+
+    const record = (Array.isArray(data) ? data[0] : data) as
+      | MessageRecord
+      | undefined;
+
+    if (!record?.id) {
+      return {
+        message: null,
+        error: 'Mesaj silindi ancak sunucu yanıtı doğrulanamadı.',
+      };
+    }
+
+    if (params.mediaPath) {
+      void supabase.storage
+        .from(CHAT_MEDIA_BUCKET)
+        .remove([params.mediaPath])
+        .catch((cleanupErr) => {
+          logSupabaseError('deleteMessage media cleanup', cleanupErr);
+        });
+    }
+
+    return { message: record, error: null };
+  } catch (err) {
+    logSupabaseError('deleteMessageForEveryone exception', err);
+    return {
+      message: null,
+      error: 'Mesaj silinirken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+function isMissingRpcOrColumnError(
+  error: { code?: string; message?: string } | null | undefined,
+  needle?: string
+): boolean {
+  if (!error) return false;
+  const msg = (error.message ?? '').toLowerCase();
+  if (
+    error.code === '42883' ||
+    error.code === 'PGRST202' ||
+    error.code === '42703' ||
+    msg.includes('could not find the function')
+  ) {
+    return true;
+  }
+  return needle ? msg.includes(needle.toLowerCase()) : false;
+}
+
+export async function markConversationsDelivered(
+  conversationIds: string[]
+): Promise<void> {
+  if (!supabase) return;
+  const uniqueIds = Array.from(
+    new Set(conversationIds.map((id) => id.trim()).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) return;
+
+  try {
+    const { error } = await supabase.rpc('mark_conversations_delivered', {
+      p_conversation_ids: uniqueIds,
+    });
+
+    if (error && !isMissingRpcOrColumnError(error)) {
+      logSupabaseError('markConversationsDelivered', error);
+    }
+  } catch (err) {
+    logSupabaseError('markConversationsDelivered exception', err);
+  }
+}
+
+export async function markConversationRead(
+  conversationId: string,
+  currentUserId: string
+): Promise<void> {
+  if (!supabase || !conversationId) return;
+  try {
+    const { error } = await supabase.rpc('mark_conversation_read', {
+      p_conversation_id: conversationId,
+    });
+
+    if (!error) {
+      return;
+    }
+
+    if (isMissingRpcOrColumnError(error)) {
+      const { error: fallbackError } = await supabase
+        .from('conversation_participants')
+        .update({ last_read_at: new Date().toISOString() })
+        .eq('conversation_id', conversationId)
+        .eq('user_id', currentUserId);
+
+      if (fallbackError) {
+        logSupabaseError('markConversationRead fallback', fallbackError);
+      }
+      return;
+    }
+
+    logSupabaseError('markConversationRead', error);
+  } catch (err) {
+    logSupabaseError('markConversationRead exception', err);
+  }
+}
+
+export async function createGroupConversation(params: {
+  title: string;
+  memberIds: string[];
+}): Promise<{
+  conversationId: string | null;
+  title: string | null;
+  error: string | null;
+}> {
+  if (!supabase) {
+    return {
+      conversationId: null,
+      title: null,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  const trimmedTitle = params.title.trim();
+  if (trimmedTitle.length < 1 || trimmedTitle.length > 60) {
+    return {
+      conversationId: null,
+      title: null,
+      error: 'Grup adı 1 ile 60 karakter arasında olmalıdır.',
+    };
+  }
+
+  const uniqueMembers = Array.from(
+    new Set(params.memberIds.map((id) => id.trim()).filter(Boolean))
+  );
+
+  if (uniqueMembers.length < 1) {
+    return {
+      conversationId: null,
+      title: null,
+      error: 'Gruba en az 1 kullanıcı eklemelisiniz.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('create_group_conversation', {
+      p_title: trimmedTitle,
+      p_member_ids: uniqueMembers,
+    });
+
+    if (error) {
+      logSupabaseError('create_group_conversation', error);
+      return {
+        conversationId: null,
+        title: null,
+        error: mapSchemaOrDbError(error, 'Grup oluşturulamadı.'),
+      };
+    }
+
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { id?: string; title?: string | null }
+      | undefined;
+
+    if (!row?.id) {
+      return {
+        conversationId: null,
+        title: null,
+        error: 'Grup oluşturuldu ancak sunucu yanıtı doğrulanamadı.',
+      };
+    }
+
+    return {
+      conversationId: row.id,
+      title: row.title ?? trimmedTitle,
+      error: null,
+    };
+  } catch (err) {
+    logSupabaseError('createGroupConversation exception', err);
+    return {
+      conversationId: null,
+      title: null,
+      error: 'Grup oluşturulurken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function fetchConversationParticipants(
+  conversationId: string
+): Promise<{
+  members: UserDirectoryItem[];
+  receipts: ConversationParticipantReceipt[];
+  error: string | null;
+}> {
+  if (!supabase) {
+    return {
+      members: [],
+      receipts: [],
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  type ParticipantQueryRow = {
+    user_id: string;
+    joined_at?: string | null;
+    last_delivered_at?: string | null;
+    last_read_at?: string | null;
+    profiles: ProfileRecord | ProfileRecord[] | null;
+  };
+
+  try {
+    let rows: ParticipantQueryRow[] = [];
+
+    const primaryRes = await supabase
+      .from('conversation_participants')
+      .select(
+        'user_id, joined_at, last_delivered_at, last_read_at, profiles (id, username, display_name, about, avatar_url, role, is_verified, last_seen_at, created_at)'
+      )
+      .eq('conversation_id', conversationId);
+
+    if (primaryRes.error) {
+      if (
+        isMissingRpcOrColumnError(primaryRes.error, 'last_delivered_at') ||
+        isMissingRpcOrColumnError(primaryRes.error, 'is_verified') ||
+        isMissingRpcOrColumnError(primaryRes.error, 'role')
+      ) {
+        const fallbackRes = await supabase
+          .from('conversation_participants')
+          .select(
+            'user_id, joined_at, last_read_at, profiles (id, username, display_name, about, avatar_url, last_seen_at, created_at)'
+          )
+          .eq('conversation_id', conversationId);
+
+        if (fallbackRes.error) {
+          logSupabaseError(
+            'fetchConversationParticipants fallback',
+            fallbackRes.error
+          );
+          return {
+            members: [],
+            receipts: [],
+            error: mapSchemaOrDbError(
+              fallbackRes.error,
+              'Katılımcılar yüklenemedi.'
+            ),
+          };
+        }
+
+        rows = (fallbackRes.data as unknown as ParticipantQueryRow[] | null) ?? [];
+      } else {
+        logSupabaseError('fetchConversationParticipants', primaryRes.error);
+        return {
+          members: [],
+          receipts: [],
+          error: mapSchemaOrDbError(
+            primaryRes.error,
+            'Katılımcılar yüklenemedi.'
+          ),
+        };
+      }
+    } else {
+      rows = (primaryRes.data as unknown as ParticipantQueryRow[] | null) ?? [];
+    }
+
+    const members: UserDirectoryItem[] = [];
+    const receipts: ConversationParticipantReceipt[] = [];
+
+    for (const row of rows) {
+      const prof = Array.isArray(row.profiles)
+        ? row.profiles[0]
+        : row.profiles;
+      if (prof?.id) {
+        members.push(mapProfileToDirectoryItem(prof));
+      }
+      if (row.user_id) {
+        receipts.push({
+          userId: row.user_id,
+          joinedAt: row.joined_at ?? null,
+          lastDeliveredAt: row.last_delivered_at ?? row.last_read_at ?? null,
+          lastReadAt: row.last_read_at ?? null,
+        });
+      }
+    }
+
+    members.sort((a, b) =>
+      a.displayName.localeCompare(b.displayName, 'tr-TR')
+    );
+
+    return { members, receipts, error: null };
+  } catch (err) {
+    logSupabaseError('fetchConversationParticipants exception', err);
+    return {
+      members: [],
+      receipts: [],
+      error: 'Katılımcılar alınırken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export interface GroupDetails {
+  id: string;
+  title: string;
+  avatarUrl: string | null;
+  createdBy: string | null;
+}
+
+export async function fetchGroupDetails(
+  conversationId: string
+): Promise<{ group: GroupDetails | null; error: string | null }> {
+  if (!supabase) {
+    return {
+      group: null,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('conversations')
+      .select('id, is_group, title, avatar_url, created_by')
+      .eq('id', conversationId)
+      .maybeSingle();
+
+    if (error) {
+      logSupabaseError('fetchGroupDetails', error);
+      return {
+        group: null,
+        error: mapSchemaOrDbError(error, 'Grup bilgileri yüklenemedi.'),
+      };
+    }
+
+    if (!data || !data.is_group) {
+      return {
+        group: null,
+        error: 'Grup bulunamadı veya artık bu grubun üyesi değilsiniz.',
+      };
+    }
+
+    return {
+      group: {
+        id: data.id as string,
+        title: (data.title as string | null)?.trim() || 'Grup Sohbeti',
+        avatarUrl: (data.avatar_url as string | null) ?? null,
+        createdBy: (data.created_by as string | null) ?? null,
+      },
+      error: null,
+    };
+  } catch (err) {
+    logSupabaseError('fetchGroupDetails exception', err);
+    return {
+      group: null,
+      error: 'Grup bilgileri alınırken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+async function cleanupStaleGroupAvatarFiles(
+  userId: string,
+  conversationId: string,
+  keepObjectPath?: string | null
+): Promise<void> {
+  if (!supabase) return;
+  const prefix = `group-${conversationId}-`;
+  try {
+    const { data: listed, error: listError } = await supabase.storage
+      .from(AVATARS_BUCKET)
+      .list(userId, { limit: 100 });
+
+    if (listError) {
+      logSupabaseError('cleanupStaleGroupAvatarFiles list', listError);
+      return;
+    }
+
+    const targets = (listed ?? [])
+      .filter((item) => item.name && item.name.startsWith(prefix))
+      .map((item) => `${userId}/${item.name}`)
+      .filter((fullPath) => !keepObjectPath || fullPath !== keepObjectPath);
+
+    if (targets.length === 0) return;
+
+    const { error: removeError } = await supabase.storage
+      .from(AVATARS_BUCKET)
+      .remove(targets);
+
+    if (removeError) {
+      logSupabaseError('cleanupStaleGroupAvatarFiles remove', removeError);
+    }
+  } catch (err) {
+    logSupabaseError('cleanupStaleGroupAvatarFiles exception', err);
+  }
+}
+
+export async function updateGroupTitle(params: {
+  conversationId: string;
+  title: string;
+}): Promise<{ group: GroupDetails | null; error: string | null }> {
+  if (!supabase) {
+    return {
+      group: null,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  const trimmedTitle = params.title.trim();
+  if (trimmedTitle.length < 1 || trimmedTitle.length > 60) {
+    return {
+      group: null,
+      error: 'Grup adı 1 ile 60 karakter arasında olmalıdır.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('update_group_info', {
+      p_conversation_id: params.conversationId,
+      p_title: trimmedTitle,
+    });
+
+    if (error) {
+      logSupabaseError('updateGroupTitle', error);
+      return {
+        group: null,
+        error: mapSchemaOrDbError(error, 'Grup adı güncellenemedi.'),
+      };
+    }
+
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | {
+          id?: string;
+          title?: string | null;
+          avatar_url?: string | null;
+          created_by?: string | null;
+        }
+      | undefined;
+
+    if (!row?.id) {
+      return {
+        group: null,
+        error: 'Grup güncellemesi doğrulanamadı.',
+      };
+    }
+
+    return {
+      group: {
+        id: row.id,
+        title: row.title?.trim() || trimmedTitle,
+        avatarUrl: row.avatar_url ?? null,
+        createdBy: row.created_by ?? null,
+      },
+      error: null,
+    };
+  } catch (err) {
+    logSupabaseError('updateGroupTitle exception', err);
+    return {
+      group: null,
+      error: 'Grup adı güncellenirken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function uploadGroupAvatar(params: {
+  userId: string;
+  conversationId: string;
+  file: File;
+  previousAvatarUrl?: string | null;
+}): Promise<{ group: GroupDetails | null; error: string | null }> {
+  if (!supabase) {
+    return {
+      group: null,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  const validation = validateImageFile(params.file);
+  if (!validation.valid || !validation.mimeType || !validation.extension) {
+    return {
+      group: null,
+      error: validation.error || 'Geçersiz görsel dosyası.',
+    };
+  }
+
+  const randomSuffix = Math.random().toString(36).slice(2, 8);
+  const objectPath = `${params.userId}/group-${params.conversationId}-${Date.now()}-${randomSuffix}.${validation.extension}`;
+
+  try {
+    const { error: uploadError } = await supabase.storage
+      .from(AVATARS_BUCKET)
+      .upload(objectPath, params.file, {
+        contentType: validation.mimeType,
+        cacheControl: '3600',
+        upsert: false,
+      });
+
+    if (uploadError) {
+      logSupabaseError('uploadGroupAvatar storage', uploadError);
+      return {
+        group: null,
+        error: mapStorageError(uploadError, 'Grup fotoğrafı yüklenemedi.'),
+      };
+    }
+
+    const { data: urlData } = supabase.storage
+      .from(AVATARS_BUCKET)
+      .getPublicUrl(objectPath);
+
+    const { data, error: rpcError } = await supabase.rpc('update_group_info', {
+      p_conversation_id: params.conversationId,
+      p_avatar_url: urlData.publicUrl,
+      p_clear_avatar: false,
+    });
+
+    if (rpcError) {
+      logSupabaseError('uploadGroupAvatar rpc', rpcError);
+      await supabase.storage.from(AVATARS_BUCKET).remove([objectPath]);
+      return {
+        group: null,
+        error: mapSchemaOrDbError(rpcError, 'Grup fotoğrafı kaydedilemedi.'),
+      };
+    }
+
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | {
+          id?: string;
+          title?: string | null;
+          avatar_url?: string | null;
+          created_by?: string | null;
+        }
+      | undefined;
+
+    if (!row?.id) {
+      await supabase.storage.from(AVATARS_BUCKET).remove([objectPath]);
+      return {
+        group: null,
+        error: 'Grup fotoğrafı güncellemesi doğrulanamadı.',
+      };
+    }
+
+    const previousPath = extractStorageObjectPath(
+      params.previousAvatarUrl,
+      AVATARS_BUCKET
+    );
+    if (
+      previousPath &&
+      previousPath !== objectPath &&
+      previousPath.startsWith(`${params.userId}/`)
+    ) {
+      await supabase.storage.from(AVATARS_BUCKET).remove([previousPath]);
+    }
+    await cleanupStaleGroupAvatarFiles(
+      params.userId,
+      params.conversationId,
+      objectPath
+    );
+
+    return {
+      group: {
+        id: row.id,
+        title: row.title?.trim() || 'Grup Sohbeti',
+        avatarUrl: row.avatar_url ?? urlData.publicUrl,
+        createdBy: row.created_by ?? null,
+      },
+      error: null,
+    };
+  } catch (err) {
+    logSupabaseError('uploadGroupAvatar exception', err);
+    return {
+      group: null,
+      error: 'Grup fotoğrafı yüklenirken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function removeGroupAvatar(params: {
+  userId: string;
+  conversationId: string;
+  previousAvatarUrl?: string | null;
+}): Promise<{ group: GroupDetails | null; error: string | null }> {
+  if (!supabase) {
+    return {
+      group: null,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('update_group_info', {
+      p_conversation_id: params.conversationId,
+      p_clear_avatar: true,
+    });
+
+    if (error) {
+      logSupabaseError('removeGroupAvatar rpc', error);
+      return {
+        group: null,
+        error: mapSchemaOrDbError(error, 'Grup fotoğrafı kaldırılamadı.'),
+      };
+    }
+
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | {
+          id?: string;
+          title?: string | null;
+          avatar_url?: string | null;
+          created_by?: string | null;
+        }
+      | undefined;
+
+    if (!row?.id) {
+      return {
+        group: null,
+        error: 'Grup fotoğrafı kaldırılamadı.',
+      };
+    }
+
+    const previousPath = extractStorageObjectPath(
+      params.previousAvatarUrl,
+      AVATARS_BUCKET
+    );
+    if (previousPath && previousPath.startsWith(`${params.userId}/`)) {
+      await supabase.storage.from(AVATARS_BUCKET).remove([previousPath]);
+    }
+    await cleanupStaleGroupAvatarFiles(
+      params.userId,
+      params.conversationId,
+      null
+    );
+
+    return {
+      group: {
+        id: row.id,
+        title: row.title?.trim() || 'Grup Sohbeti',
+        avatarUrl: null,
+        createdBy: row.created_by ?? null,
+      },
+      error: null,
+    };
+  } catch (err) {
+    logSupabaseError('removeGroupAvatar exception', err);
+    return {
+      group: null,
+      error: 'Grup fotoğrafı kaldırılırken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function addGroupMembers(params: {
+  conversationId: string;
+  memberIds: string[];
+}): Promise<{ ok: boolean; error: string | null }> {
+  if (!supabase) {
+    return {
+      ok: false,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  const uniqueIds = Array.from(
+    new Set(params.memberIds.map((id) => id.trim()).filter(Boolean))
+  );
+  if (uniqueIds.length === 0) {
+    return {
+      ok: false,
+      error: 'Lütfen eklemek için en az 1 kullanıcı seçin.',
+    };
+  }
+
+  try {
+    const { error } = await supabase.rpc('add_group_members', {
+      p_conversation_id: params.conversationId,
+      p_member_ids: uniqueIds,
+    });
+
+    if (error) {
+      logSupabaseError('addGroupMembers', error);
+      return {
+        ok: false,
+        error: mapSchemaOrDbError(error, 'Üyeler eklenemedi.'),
+      };
+    }
+
+    return { ok: true, error: null };
+  } catch (err) {
+    logSupabaseError('addGroupMembers exception', err);
+    return {
+      ok: false,
+      error: 'Üyeler eklenirken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function removeGroupMember(params: {
+  conversationId: string;
+  memberId: string;
+}): Promise<{ ok: boolean; error: string | null }> {
+  if (!supabase) {
+    return {
+      ok: false,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  try {
+    const { error } = await supabase.rpc('remove_group_member', {
+      p_conversation_id: params.conversationId,
+      p_member_id: params.memberId,
+    });
+
+    if (error) {
+      logSupabaseError('removeGroupMember', error);
+      return {
+        ok: false,
+        error: mapSchemaOrDbError(error, 'Üye gruptan çıkarılamadı.'),
+      };
+    }
+
+    return { ok: true, error: null };
+  } catch (err) {
+    logSupabaseError('removeGroupMember exception', err);
+    return {
+      ok: false,
+      error: 'Üye çıkarılırken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function leaveGroupConversation(
+  conversationId: string
+): Promise<{ ok: boolean; error: string | null }> {
+  if (!supabase) {
+    return {
+      ok: false,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  try {
+    const { error } = await supabase.rpc('leave_group_conversation', {
+      p_conversation_id: conversationId,
+    });
+
+    if (error) {
+      logSupabaseError('leaveGroupConversation', error);
+      return {
+        ok: false,
+        error: mapSchemaOrDbError(error, 'Gruptan ayrılma işlemi başarısız.'),
+      };
+    }
+
+    return { ok: true, error: null };
+  } catch (err) {
+    logSupabaseError('leaveGroupConversation exception', err);
+    return {
+      ok: false,
+      error: 'Gruptan ayrılırken bağlantı hatası oluştu.',
+    };
+  }
+}
