@@ -1,12 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowLeftRight,
   CheckCircle2,
+  ChevronRight,
   ClipboardList,
   Clock,
   FileClock,
   Flag,
+  Image as ImageIcon,
   Loader2,
   MessageSquareText,
   RefreshCw,
@@ -19,7 +22,8 @@ import {
 } from 'lucide-react';
 import {
   fetchStaffAuditLogs,
-  fetchStaffChatLogs,
+  fetchStaffChatLogConversations,
+  fetchStaffConversationMessages,
   fetchStaffReports,
   fetchStaffUsers,
   formatModerationDateTime,
@@ -29,9 +33,11 @@ import {
   submitMessageReport,
 } from '../lib/moderation';
 import type {
+  AdminChatLogConversation,
+  AdminChatLogMessage,
+  AdminChatLogTypeFilter,
   AuditEventType,
   AuditLogEntry,
-  ChatLogEntry,
   ModerationReportItem,
   ModerationReportStatus,
   StaffManagedUser,
@@ -100,10 +106,21 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
   const [reviewNoteInput, setReviewNoteInput] = useState('');
   const [savingReview, setSavingReview] = useState(false);
 
-  const [chatLogs, setChatLogs] = useState<ChatLogEntry[]>([]);
-  const [chatLogsLoading, setChatLogsLoading] = useState(false);
-  const [chatLogsError, setChatLogsError] = useState<string | null>(null);
+  const [chatLogConvs, setChatLogConvs] = useState<AdminChatLogConversation[]>([]);
+  const [chatLogConvsLoading, setChatLogConvsLoading] = useState(false);
+  const [chatLogConvsError, setChatLogConvsError] = useState<string | null>(null);
   const [chatLogSearch, setChatLogSearch] = useState('');
+  const [chatLogTypeFilter, setChatLogTypeFilter] =
+    useState<AdminChatLogTypeFilter>('all');
+  const [selectedChatConvId, setSelectedChatConvId] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<AdminChatLogMessage[]>([]);
+  const [chatMessagesLoading, setChatMessagesLoading] = useState(false);
+  const [chatMessagesError, setChatMessagesError] = useState<string | null>(null);
+  const [previewLogImage, setPreviewLogImage] = useState<{
+    url: string;
+    senderName: string;
+  } | null>(null);
+  const chatMessagesReqSeqRef = useRef(0);
 
   const [myAuditLogs, setMyAuditLogs] = useState<AuditLogEntry[]>([]);
   const [auditLogsLoading, setAuditLogsLoading] = useState(false);
@@ -121,7 +138,7 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
   const [submittingMute, setSubmittingMute] = useState(false);
 
   // Escalate message to moderation review state
-  const [escalateLog, setEscalateLog] = useState<ChatLogEntry | null>(null);
+  const [escalateLog, setEscalateLog] = useState<AdminChatLogMessage | null>(null);
   const [escalateReason, setEscalateReason] = useState('');
   const [submittingEscalate, setSubmittingEscalate] = useState(false);
 
@@ -149,17 +166,78 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
     setReports(res.reports);
   }, [reportFilter]);
 
-  const loadChatLogs = useCallback(async (search = chatLogSearch) => {
-    setChatLogsLoading(true);
-    setChatLogsError(null);
-    const res = await fetchStaffChatLogs({ search, limit: 150 });
-    setChatLogsLoading(false);
+  const loadChatLogMessages = useCallback(async (conversationId: string) => {
+    const seq = ++chatMessagesReqSeqRef.current;
+    setChatMessagesLoading(true);
+    setChatMessagesError(null);
+    const res = await fetchStaffConversationMessages({
+      conversationId,
+      limit: 500,
+    });
+    if (seq !== chatMessagesReqSeqRef.current) return;
+    setChatMessagesLoading(false);
     if (res.error) {
-      setChatLogsError(res.error);
+      setChatMessagesError(res.error);
+      setChatMessages([]);
       return;
     }
-    setChatLogs(res.logs);
-  }, [chatLogSearch]);
+    setChatMessages(res.messages);
+  }, []);
+
+  const loadChatLogConversations = useCallback(
+    async (
+      search = chatLogSearch,
+      typeFilter: AdminChatLogTypeFilter = chatLogTypeFilter
+    ) => {
+      setChatLogConvsLoading(true);
+      setChatLogConvsError(null);
+      const res = await fetchStaffChatLogConversations({
+        search,
+        typeFilter,
+        limit: 150,
+      });
+      setChatLogConvsLoading(false);
+      if (res.error) {
+        setChatLogConvsError(res.error);
+        return;
+      }
+      setChatLogConvs(res.conversations);
+      setSelectedChatConvId((prevId) => {
+        if (!prevId) return null;
+        const stillExists = res.conversations.some(
+          (c) => c.conversationId === prevId
+        );
+        if (!stillExists) {
+          setChatMessages([]);
+          setChatMessagesError(null);
+          return null;
+        }
+        return prevId;
+      });
+    },
+    [chatLogSearch, chatLogTypeFilter]
+  );
+
+  const handleSelectChatConversation = useCallback(
+    (conversationId: string) => {
+      setSelectedChatConvId(conversationId);
+      void loadChatLogMessages(conversationId);
+    },
+    [loadChatLogMessages]
+  );
+
+  const handleRefreshChatLogs = useCallback(async () => {
+    await loadChatLogConversations(chatLogSearch, chatLogTypeFilter);
+    if (selectedChatConvId) {
+      await loadChatLogMessages(selectedChatConvId);
+    }
+  }, [
+    chatLogSearch,
+    chatLogTypeFilter,
+    loadChatLogConversations,
+    loadChatLogMessages,
+    selectedChatConvId,
+  ]);
 
   const loadOwnAuditLogs = useCallback(async () => {
     setAuditLogsLoading(true);
@@ -180,19 +258,26 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
     } else if (activeTab === 'reports') {
       void loadReports(reportFilter);
     } else if (activeTab === 'chatlogs') {
-      void loadChatLogs(chatLogSearch);
+      void loadChatLogConversations(chatLogSearch, chatLogTypeFilter);
     } else if (activeTab === 'auditlogs') {
       void loadOwnAuditLogs();
     }
   }, [
     activeTab,
+    chatLogTypeFilter,
     currentRole,
-    loadChatLogs,
+    loadChatLogConversations,
     loadOwnAuditLogs,
     loadReports,
     loadUsers,
     reportFilter,
   ]);
+
+  const selectedChatConversation = useMemo(
+    () =>
+      chatLogConvs.find((c) => c.conversationId === selectedChatConvId) ?? null,
+    [chatLogConvs, selectedChatConvId]
+  );
 
   // Strict UI role check: only moderators may view ModeratorPanel
   if (currentRole !== 'moderator') {
@@ -391,7 +476,7 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
 
       {/* Main Content */}
       <main className="flex-1 min-h-0 overflow-y-auto talko-scroll p-4 sm:p-6">
-        <div className="max-w-5xl mx-auto space-y-4">
+        <div className="max-w-6xl mx-auto space-y-4">
           {feedbackError && (
             <div
               role="alert"
@@ -735,14 +820,18 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
             </div>
           )}
 
-          {/* TAB 3: CHAT LOGS + SEND TO MODERATION REVIEW */}
+          {/* TAB 3: GROUPED CHAT LOGS (CONVERSATIONS + MESSAGE HISTORY + ESCALATE) */}
           {activeTab === 'chatlogs' && (
             <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 justify-between">
+              {/* Search + Type Filter + Refresh */}
+              <div className="flex flex-col lg:flex-row lg:items-center gap-2.5 justify-between">
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
-                    void loadChatLogs(chatLogSearch);
+                    void loadChatLogConversations(
+                      chatLogSearch,
+                      chatLogTypeFilter
+                    );
                   }}
                   className="relative flex items-center flex-1 max-w-md gap-2"
                 >
@@ -752,7 +841,7 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
                       type="search"
                       value={chatLogSearch}
                       onChange={(e) => setChatLogSearch(e.target.value)}
-                      placeholder="Gönderen, grup veya mesaj içeriği ara..."
+                      placeholder="Kullanıcı adı, ad, grup veya mesaj ara..."
                       className="w-full h-10 pl-9 pr-3 rounded-xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-xs text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-600 outline-none"
                     />
                   </div>
@@ -764,107 +853,599 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
                   </button>
                 </form>
 
-                <button
-                  type="button"
-                  onClick={() => void loadChatLogs(chatLogSearch)}
-                  disabled={chatLogsLoading}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${chatLogsLoading ? 'animate-spin' : ''}`} />
-                  <span>Yenile</span>
-                </button>
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2">
+                  <div
+                    role="group"
+                    aria-label="Sohbet türü filtresi"
+                    className="inline-flex items-center p-1 rounded-xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 gap-1"
+                  >
+                    {(
+                      [
+                        { id: 'all', label: 'Tümü' },
+                        { id: 'dm', label: 'DM' },
+                        { id: 'group', label: 'Grup' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = chatLogTypeFilter === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setChatLogTypeFilter(opt.id)}
+                          className={`min-h-[30px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-indigo-600 text-white'
+                              : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleRefreshChatLogs()}
+                    disabled={chatLogConvsLoading || chatMessagesLoading}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 hover:bg-gray-50 dark:hover:bg-gray-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        chatLogConvsLoading || chatMessagesLoading
+                          ? 'animate-spin'
+                          : ''
+                      }`}
+                    />
+                    <span>Yenile ({chatLogConvs.length})</span>
+                  </button>
+                </div>
               </div>
 
-              {chatLogsError && (
+              {chatLogConvsError && (
                 <div className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3 text-xs text-red-700 dark:text-red-300">
-                  {chatLogsError}
+                  {chatLogConvsError}
                 </div>
               )}
 
-              {chatLogsLoading && chatLogs.length === 0 ? (
-                <div className="py-12 flex items-center justify-center gap-2 text-xs text-gray-500">
-                  <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
-                  <span>Sohbet logları yükleniyor...</span>
-                </div>
-              ) : chatLogs.length === 0 ? (
-                <div className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-8 text-center text-xs text-gray-500">
-                  Gösterilecek sohbet kaydı bulunamadı.
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {chatLogs.map((log) => {
-                    const isDeleted = Boolean(log.deletedAt);
-                    const isEdited = Boolean(log.editedAt) && !isDeleted;
-                    return (
-                      <div
-                        key={log.messageId}
-                        className="rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                      >
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                            <span className="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 text-[10px] font-semibold">
-                              {log.isGroup ? 'Grup' : 'DM'}: {log.conversationLabel}
-                            </span>
-                            <span className="font-semibold text-gray-900 dark:text-white inline-flex items-center gap-1">
-                              {log.senderName}
-                              <VerifiedBadge
-                                isVerified={log.senderIsVerified}
-                                badgeUrl={verifiedBadgeUrl}
-                                size="xs"
-                              />
-                            </span>
-                            {log.senderUsername && (
-                              <span className="text-gray-400">@{log.senderUsername}</span>
+              {/* Master-Detail Split Layout */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                {/* Conversation List Pane */}
+                <section
+                  aria-label="Sohbet listesi"
+                  className={`lg:col-span-5 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 overflow-hidden ${
+                    selectedChatConversation ? 'hidden lg:block' : 'block'
+                  }`}
+                >
+                  <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between gap-2 bg-gray-50/70 dark:bg-gray-900/80">
+                    <div className="flex items-center gap-2">
+                      <MessageSquareText className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                      <h2 className="text-xs font-bold text-gray-900 dark:text-white uppercase tracking-wide">
+                        Konuşmalar
+                      </h2>
+                    </div>
+                    <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 tabular-nums">
+                      {chatLogConvs.length} sohbet
+                    </span>
+                  </div>
+
+                  {chatLogConvsLoading && chatLogConvs.length === 0 ? (
+                    <div className="py-12 px-4 flex items-center justify-center gap-2 text-xs text-gray-500">
+                      <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                      <span>Konuşmalar yükleniyor...</span>
+                    </div>
+                  ) : chatLogConvs.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-gray-500 dark:text-gray-400">
+                      Kriterlere uygun sohbet kaydı bulunamadı.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-gray-100 dark:divide-gray-800/80 max-h-[68vh] overflow-y-auto talko-scroll">
+                      {chatLogConvs.map((conv) => {
+                        const isSelected =
+                          conv.conversationId === selectedChatConvId;
+                        const firstParticipant = conv.participants[0] ?? null;
+                        const secondParticipant = conv.participants[1] ?? null;
+                        const groupTitle = conv.title?.trim() || 'Grup Sohbeti';
+                        const memberPreviewNames = conv.participants
+                          .slice(0, 4)
+                          .map((p) => p.displayName)
+                          .join(', ');
+                        const extraMembers = Math.max(
+                          0,
+                          conv.memberCount - Math.min(4, conv.participants.length)
+                        );
+
+                        return (
+                          <button
+                            key={conv.conversationId}
+                            type="button"
+                            onClick={() =>
+                              handleSelectChatConversation(conv.conversationId)
+                            }
+                            className={`w-full text-left px-4 py-3.5 transition-colors cursor-pointer flex items-start gap-3 ${
+                              isSelected
+                                ? 'bg-indigo-50/90 dark:bg-indigo-950/35'
+                                : 'hover:bg-gray-50 dark:hover:bg-gray-800/50'
+                            }`}
+                          >
+                            {/* Avatar(s) */}
+                            {conv.isGroup ? (
+                              <div className="w-11 h-11 rounded-full bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 overflow-hidden">
+                                <UserAvatar
+                                  src={conv.avatarUrl}
+                                  alt={groupTitle}
+                                  isGroup
+                                  iconClassName="w-5 h-5"
+                                />
+                              </div>
+                            ) : (
+                              <div className="flex items-center -space-x-3 shrink-0 pt-0.5">
+                                <div className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center overflow-hidden ring-2 ring-white dark:ring-gray-900">
+                                  <UserAvatar
+                                    src={firstParticipant?.avatarUrl}
+                                    alt={
+                                      firstParticipant?.displayName ??
+                                      'Kullanıcı 1'
+                                    }
+                                    iconClassName="w-4 h-4"
+                                  />
+                                </div>
+                                <div className="w-9 h-9 rounded-full bg-slate-200 dark:bg-gray-800 text-gray-600 dark:text-gray-300 flex items-center justify-center overflow-hidden ring-2 ring-white dark:ring-gray-900">
+                                  <UserAvatar
+                                    src={secondParticipant?.avatarUrl}
+                                    alt={
+                                      secondParticipant?.displayName ??
+                                      'Kullanıcı 2'
+                                    }
+                                    iconClassName="w-4 h-4"
+                                  />
+                                </div>
+                              </div>
                             )}
-                            <span className="text-[11px] text-gray-400 tabular-nums">
-                              • {formatModerationDateTime(log.createdAt)}
-                            </span>
+
+                            {/* Conversation Meta */}
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0 flex-1">
+                                  {conv.isGroup ? (
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <span className="font-semibold text-xs text-gray-900 dark:text-white truncate">
+                                        {groupTitle}
+                                      </span>
+                                      <span className="px-1.5 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold shrink-0">
+                                        Grup • {conv.memberCount} üye
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-wrap items-center gap-1 text-xs font-semibold text-gray-900 dark:text-white">
+                                      <span className="inline-flex items-center gap-1">
+                                        <span>
+                                          {firstParticipant?.displayName ??
+                                            'Kullanıcı'}
+                                        </span>
+                                        {firstParticipant?.isVerified && (
+                                          <VerifiedBadge
+                                            isVerified
+                                            badgeUrl={verifiedBadgeUrl}
+                                            size="xs"
+                                          />
+                                        )}
+                                        {firstParticipant?.username && (
+                                          <span className="font-normal text-gray-500 dark:text-gray-400">
+                                            (@{firstParticipant.username})
+                                          </span>
+                                        )}
+                                      </span>
+                                      <ArrowLeftRight className="w-3 h-3 text-gray-400 shrink-0 mx-0.5" />
+                                      <span className="inline-flex items-center gap-1">
+                                        <span>
+                                          {secondParticipant?.displayName ??
+                                            'Kullanıcı'}
+                                        </span>
+                                        {secondParticipant?.isVerified && (
+                                          <VerifiedBadge
+                                            isVerified
+                                            badgeUrl={verifiedBadgeUrl}
+                                            size="xs"
+                                          />
+                                        )}
+                                        {secondParticipant?.username && (
+                                          <span className="font-normal text-gray-500 dark:text-gray-400">
+                                            (@{secondParticipant.username})
+                                          </span>
+                                        )}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+
+                                <ChevronRight className="w-4 h-4 text-gray-400 shrink-0 mt-0.5" />
+                              </div>
+
+                              {conv.isGroup && conv.participants.length > 0 && (
+                                <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate">
+                                  Üyeler: {memberPreviewNames}
+                                  {extraMembers > 0
+                                    ? ` (+${extraMembers} kişi)`
+                                    : ''}
+                                </p>
+                              )}
+
+                              <p className="text-xs text-gray-600 dark:text-gray-300 truncate">
+                                {conv.lastMessageText ? (
+                                  <>
+                                    {conv.isGroup &&
+                                      conv.lastMessageSenderName && (
+                                        <span className="font-medium text-gray-700 dark:text-gray-200">
+                                          {conv.lastMessageSenderName}:{' '}
+                                        </span>
+                                      )}
+                                    <span
+                                      className={
+                                        conv.lastMessageText ===
+                                        'Bu mesaj silindi'
+                                          ? 'italic text-gray-400'
+                                          : ''
+                                      }
+                                    >
+                                      {conv.lastMessageText}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span className="italic text-gray-400">
+                                    Henüz mesaj yok
+                                  </span>
+                                )}
+                              </p>
+
+                              <div className="flex items-center justify-between gap-2 text-[11px] text-gray-400 pt-0.5">
+                                <span className="tabular-nums truncate">
+                                  {conv.lastMessageAt
+                                    ? formatModerationDateTime(
+                                        conv.lastMessageAt
+                                      )
+                                    : formatModerationDateTime(conv.createdAt)}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded-md bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 text-[10px] font-semibold tabular-nums shrink-0">
+                                  {conv.messageCount} mesaj
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                {/* Conversation Detail / Message History Pane */}
+                <section
+                  aria-label="Seçili sohbet mesaj geçmişi"
+                  className={`lg:col-span-7 rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 overflow-hidden ${
+                    selectedChatConversation ? 'block' : 'hidden lg:block'
+                  }`}
+                >
+                  {!selectedChatConversation ? (
+                    <div className="p-10 min-h-[360px] flex flex-col items-center justify-center text-center gap-2.5 text-gray-500 dark:text-gray-400">
+                      <span className="w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
+                        <MessageSquareText className="w-5 h-5" />
+                      </span>
+                      <p className="text-sm font-semibold text-gray-800 dark:text-gray-200">
+                        Konuşma Geçmişi
+                      </p>
+                      <p className="text-xs max-w-xs">
+                        Yalnızca seçili konuşmaya ait kronolojik mesaj geçmişini
+                        görüntülemek için sol listeden bir DM veya grup seçin.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col">
+                      {/* Detail Header */}
+                      <div className="px-4 py-3.5 border-b border-gray-200 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-900/90 space-y-2.5">
+                        <div className="flex items-start justify-between gap-2.5">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedChatConvId(null);
+                                setChatMessages([]);
+                                setChatMessagesError(null);
+                              }}
+                              aria-label="Konuşma listesine dön"
+                              className="lg:hidden min-h-[36px] px-2.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                            >
+                              <ArrowLeft className="w-3.5 h-3.5" />
+                              <span>Liste</span>
+                            </button>
+
+                            {selectedChatConversation.isGroup ? (
+                              <div className="w-10 h-10 rounded-full bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 overflow-hidden">
+                                <UserAvatar
+                                  src={selectedChatConversation.avatarUrl}
+                                  alt={
+                                    selectedChatConversation.title ||
+                                    'Grup Sohbeti'
+                                  }
+                                  isGroup
+                                  iconClassName="w-5 h-5"
+                                />
+                              </div>
+                            ) : (
+                              <div className="flex items-center -space-x-2.5 shrink-0">
+                                {selectedChatConversation.participants
+                                  .slice(0, 2)
+                                  .map((p) => (
+                                    <div
+                                      key={p.id}
+                                      className="w-9 h-9 rounded-full bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center overflow-hidden ring-2 ring-white dark:ring-gray-900"
+                                    >
+                                      <UserAvatar
+                                        src={p.avatarUrl}
+                                        alt={p.displayName}
+                                        iconClassName="w-4 h-4"
+                                      />
+                                    </div>
+                                  ))}
+                              </div>
+                            )}
+
+                            <div className="min-w-0">
+                              {selectedChatConversation.isGroup ? (
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <h3 className="font-display text-sm font-bold text-gray-900 dark:text-white truncate">
+                                    {selectedChatConversation.title ||
+                                      'Grup Sohbeti'}
+                                  </h3>
+                                  <span className="px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 text-[10px] font-bold">
+                                    Grup •{' '}
+                                    {selectedChatConversation.memberCount} üye
+                                  </span>
+                                </div>
+                              ) : (
+                                <div className="flex flex-wrap items-center gap-1 text-xs sm:text-sm font-bold text-gray-900 dark:text-white">
+                                  {selectedChatConversation.participants.map(
+                                    (p, idx) => (
+                                      <React.Fragment key={p.id}>
+                                        {idx > 0 && (
+                                          <ArrowLeftRight className="w-3.5 h-3.5 text-gray-400 mx-0.5 shrink-0" />
+                                        )}
+                                        <span className="inline-flex items-center gap-1">
+                                          <span>{p.displayName}</span>
+                                          <VerifiedBadge
+                                            isVerified={p.isVerified}
+                                            badgeUrl={verifiedBadgeUrl}
+                                            size="xs"
+                                          />
+                                          {p.username && (
+                                            <span className="font-normal text-xs text-gray-500 dark:text-gray-400">
+                                              (@{p.username})
+                                            </span>
+                                          )}
+                                        </span>
+                                      </React.Fragment>
+                                    )
+                                  )}
+                                </div>
+                              )}
+                              <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                                Toplam {selectedChatConversation.messageCount}{' '}
+                                mesaj • Kronolojik geçmiş
+                              </p>
+                            </div>
                           </div>
 
-                          {isDeleted ? (
-                            <p className="text-xs italic text-gray-500 dark:text-gray-400">
-                              Bu mesaj silindi
-                              {log.deletedByName ? ` (${log.deletedByName})` : ''} •{' '}
-                              {formatModerationDateTime(log.deletedAt)}
-                            </p>
-                          ) : (
-                            <div className="text-xs text-gray-800 dark:text-gray-200">
-                              {log.hasMedia && (
-                                <span className="inline-block px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 text-[#0066FF] dark:text-blue-300 text-[10px] font-semibold mr-1.5">
-                                  Fotoğraf Mesajı
-                                </span>
-                              )}
-                              <span className="break-words [overflow-wrap:anywhere]">
-                                {log.body || (log.hasMedia ? '(Açıklama yok)' : '')}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void loadChatLogMessages(
+                                selectedChatConversation.conversationId
+                              )
+                            }
+                            disabled={chatMessagesLoading}
+                            className="min-h-[34px] px-2.5 py-1 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50"
+                          >
+                            <RefreshCw
+                              className={`w-3 h-3 ${
+                                chatMessagesLoading ? 'animate-spin' : ''
+                              }`}
+                            />
+                            <span className="hidden sm:inline">Yenile</span>
+                          </button>
+                        </div>
+
+                        {/* Group Members List */}
+                        {selectedChatConversation.isGroup &&
+                          selectedChatConversation.participants.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                              <span className="text-[11px] font-semibold text-gray-500 dark:text-gray-400 mr-1 inline-flex items-center gap-1">
+                                <Users className="w-3 h-3" />
+                                <span>Üyeler:</span>
                               </span>
-                              {isEdited && (
-                                <span className="ml-2 italic text-[11px] text-gray-400">
-                                  Düzenlendi
-                                </span>
+                              {selectedChatConversation.participants.map(
+                                (member) => (
+                                  <span
+                                    key={member.id}
+                                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-[11px] text-gray-700 dark:text-gray-200"
+                                  >
+                                    <span className="w-4 h-4 rounded-full bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center overflow-hidden shrink-0">
+                                      <UserAvatar
+                                        src={member.avatarUrl}
+                                        alt={member.displayName}
+                                        iconClassName="w-2.5 h-2.5"
+                                      />
+                                    </span>
+                                    <span className="font-medium">
+                                      {member.displayName}
+                                    </span>
+                                    <VerifiedBadge
+                                      isVerified={member.isVerified}
+                                      badgeUrl={verifiedBadgeUrl}
+                                      size="xs"
+                                    />
+                                    {member.username && (
+                                      <span className="text-gray-400">
+                                        @{member.username}
+                                      </span>
+                                    )}
+                                    {member.isGroupAdmin && (
+                                      <span className="px-1 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 text-[9px] font-bold">
+                                        Grup Yöneticisi
+                                      </span>
+                                    )}
+                                  </span>
+                                )
                               )}
                             </div>
                           )}
-                        </div>
-
-                        {!isDeleted && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              clearFeedback();
-                              setEscalateLog(log);
-                              setEscalateReason('');
-                            }}
-                            className="min-h-[34px] px-3 py-1 rounded-xl border border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-center"
-                          >
-                            <Flag className="w-3.5 h-3.5" />
-                            <span>İncelemeye Gönder</span>
-                          </button>
-                        )}
                       </div>
-                    );
-                  })}
-                </div>
-              )}
+
+                      {/* Messages Body */}
+                      {chatMessagesError && (
+                        <div className="m-4 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3 text-xs text-red-700 dark:text-red-300">
+                          {chatMessagesError}
+                        </div>
+                      )}
+
+                      {chatMessagesLoading && chatMessages.length === 0 ? (
+                        <div className="py-16 flex items-center justify-center gap-2 text-xs text-gray-500">
+                          <Loader2 className="w-4 h-4 animate-spin text-indigo-600" />
+                          <span>Mesaj geçmişi yükleniyor...</span>
+                        </div>
+                      ) : chatMessages.length === 0 ? (
+                        <div className="p-10 text-center text-xs text-gray-500 dark:text-gray-400">
+                          Bu konuşmada henüz mesaj bulunmuyor.
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-gray-100 dark:divide-gray-800/80 max-h-[60vh] overflow-y-auto talko-scroll p-4 space-y-3">
+                          {chatMessages.map((msg) => {
+                            const isDeleted = Boolean(msg.deletedAt);
+                            const isEdited = Boolean(msg.editedAt) && !isDeleted;
+                            const isImage =
+                              !isDeleted &&
+                              (msg.messageType === 'image' || msg.hasMedia);
+
+                            return (
+                              <article
+                                key={msg.messageId}
+                                className="pt-3 first:pt-0 flex items-start gap-3"
+                              >
+                                <div className="w-8 h-8 rounded-full bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 overflow-hidden mt-0.5">
+                                  <UserAvatar
+                                    src={msg.senderAvatarUrl}
+                                    alt={msg.senderName}
+                                    iconClassName="w-4 h-4"
+                                  />
+                                </div>
+
+                                <div className="min-w-0 flex-1 space-y-1.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                      <span className="font-semibold text-gray-900 dark:text-white inline-flex items-center gap-1">
+                                        <span>{msg.senderName}</span>
+                                        <VerifiedBadge
+                                          isVerified={msg.senderIsVerified}
+                                          badgeUrl={verifiedBadgeUrl}
+                                          size="xs"
+                                        />
+                                      </span>
+                                      {msg.senderUsername && (
+                                        <span className="text-gray-400 text-[11px]">
+                                          @{msg.senderUsername}
+                                        </span>
+                                      )}
+                                      {isEdited && (
+                                        <span className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-800 text-gray-500 dark:text-gray-400 text-[10px] font-medium">
+                                          Düzenlendi
+                                        </span>
+                                      )}
+                                    </div>
+                                    <time
+                                      dateTime={msg.createdAt}
+                                      className="text-[11px] text-gray-400 tabular-nums shrink-0"
+                                    >
+                                      {formatModerationDateTime(msg.createdAt)}
+                                    </time>
+                                  </div>
+
+                                  {isDeleted ? (
+                                    <div className="rounded-xl bg-gray-50 dark:bg-gray-800/60 border border-dashed border-gray-200 dark:border-gray-700 px-3 py-2 text-xs italic text-gray-500 dark:text-gray-400">
+                                      Bu mesaj silindi
+                                      {msg.deletedByName
+                                        ? ` • Silen: ${msg.deletedByName}`
+                                        : ''}
+                                      {msg.deletedAt
+                                        ? ` • ${formatModerationDateTime(
+                                            msg.deletedAt
+                                          )}`
+                                        : ''}
+                                    </div>
+                                  ) : (
+                                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                                      <div className="space-y-1.5 text-xs text-gray-800 dark:text-gray-200 min-w-0 flex-1">
+                                        {isImage && (
+                                          <div className="space-y-1.5">
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 text-[#0066FF] dark:text-blue-300 text-[10px] font-semibold">
+                                              <ImageIcon className="w-3 h-3" />
+                                              <span>Fotoğraf</span>
+                                            </span>
+                                            {msg.mediaUrl && (
+                                              <div>
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setPreviewLogImage({
+                                                      url: msg.mediaUrl!,
+                                                      senderName: msg.senderName,
+                                                    })
+                                                  }
+                                                  className="block rounded-xl overflow-hidden border border-gray-200 dark:border-gray-800 hover:opacity-95 transition-opacity cursor-pointer"
+                                                >
+                                                  <img
+                                                    src={msg.mediaUrl}
+                                                    alt={`${msg.senderName} tarafından gönderilen fotoğraf`}
+                                                    className="max-h-52 w-auto object-cover"
+                                                  />
+                                                </button>
+                                              </div>
+                                            )}
+                                          </div>
+                                        )}
+
+                                        {msg.body ? (
+                                          <p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">
+                                            {msg.body}
+                                          </p>
+                                        ) : !isImage ? (
+                                          <p className="italic text-gray-400">
+                                            (Boş mesaj)
+                                          </p>
+                                        ) : null}
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          clearFeedback();
+                                          setEscalateLog(msg);
+                                          setEscalateReason('');
+                                        }}
+                                        className="min-h-[30px] px-2.5 py-1 rounded-xl border border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-950/60 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 self-start"
+                                      >
+                                        <Flag className="w-3 h-3" />
+                                        <span>İncelemeye Gönder</span>
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </section>
+              </div>
             </div>
           )}
 
@@ -1230,6 +1811,40 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Chat Log Image Preview Modal */}
+      {previewLogImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPreviewLogImage(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-3xl max-h-[85vh] flex flex-col items-center gap-3"
+          >
+            <div className="w-full flex items-center justify-between gap-4 text-white text-xs">
+              <span className="font-semibold truncate">
+                {previewLogImage.senderName} • Fotoğraf
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewLogImage(null)}
+                aria-label="Görseli kapat"
+                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={previewLogImage.url}
+              alt={`${previewLogImage.senderName} fotoğraf önizlemesi`}
+              className="max-h-[75vh] max-w-full rounded-2xl object-contain shadow-2xl"
+            />
           </div>
         </div>
       )}

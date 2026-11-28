@@ -770,6 +770,130 @@ export async function fetchStaffChatLogs(params?: {
   }
 }
 
+function mapGroupedConversationRows(
+  rows: Array<Record<string, unknown>>
+): AdminChatLogConversation[] {
+  return rows.map((row) => {
+    const rawParticipants = Array.isArray(row.participants)
+      ? (row.participants as Array<Record<string, unknown>>)
+      : [];
+
+    const participants: AdminChatLogParticipant[] = rawParticipants.map((p) => ({
+      id: String(p.id ?? ''),
+      displayName: String(p.display_name ?? 'Kullanıcı'),
+      username: String(p.username ?? ''),
+      avatarUrl: typeof p.avatar_url === 'string' ? p.avatar_url : null,
+      isVerified: Boolean(p.is_verified),
+      isGroupAdmin: Boolean(p.is_group_admin),
+    }));
+
+    return {
+      conversationId: String(row.conversation_id ?? ''),
+      isGroup: Boolean(row.is_group),
+      title: typeof row.title === 'string' ? row.title : null,
+      avatarUrl: typeof row.avatar_url === 'string' ? row.avatar_url : null,
+      createdBy: typeof row.created_by === 'string' ? row.created_by : null,
+      createdAt: String(row.created_at ?? ''),
+      updatedAt: String(row.updated_at ?? ''),
+      lastMessageText:
+        typeof row.last_message_text === 'string'
+          ? row.last_message_text
+          : null,
+      lastMessageAt:
+        typeof row.last_message_at === 'string' ? row.last_message_at : null,
+      lastMessageSenderName:
+        typeof row.last_message_sender_name === 'string'
+          ? row.last_message_sender_name
+          : null,
+      messageCount: Number(row.message_count ?? 0),
+      memberCount: Number(row.member_count ?? participants.length),
+      participants,
+    };
+  });
+}
+
+async function mapGroupedMessageRowsWithSignedMedia(
+  rows: Array<Record<string, unknown>>,
+  fallbackConversationId: string,
+  logContext: string
+): Promise<AdminChatLogMessage[]> {
+  const messages: AdminChatLogMessage[] = rows.map((row) => {
+    const deletedAt =
+      typeof row.deleted_at === 'string' ? row.deleted_at : null;
+    const isDeleted = Boolean(deletedAt);
+
+    return {
+      messageId: String(row.message_id ?? ''),
+      conversationId: String(row.conversation_id ?? fallbackConversationId),
+      senderId: typeof row.sender_id === 'string' ? row.sender_id : null,
+      senderName: String(row.sender_name ?? 'Kullanıcı'),
+      senderUsername: String(row.sender_username ?? ''),
+      senderAvatarUrl:
+        typeof row.sender_avatar_url === 'string'
+          ? row.sender_avatar_url
+          : null,
+      senderIsVerified: Boolean(row.sender_is_verified),
+      body: isDeleted ? '' : String(row.body ?? ''),
+      messageType:
+        !isDeleted && row.message_type === 'image' ? 'image' : 'text',
+      hasMedia: !isDeleted && Boolean(row.has_media),
+      mediaPath:
+        !isDeleted && typeof row.media_path === 'string'
+          ? row.media_path
+          : null,
+      mediaUrl:
+        !isDeleted && typeof row.media_url === 'string'
+          ? row.media_url
+          : null,
+      editedAt:
+        !isDeleted && typeof row.edited_at === 'string' ? row.edited_at : null,
+      deletedAt,
+      deletedBy: typeof row.deleted_by === 'string' ? row.deleted_by : null,
+      deletedByName:
+        typeof row.deleted_by_name === 'string' ? row.deleted_by_name : null,
+      createdAt: String(row.created_at ?? ''),
+    };
+  });
+
+  if (!supabase) return messages;
+
+  const uniquePaths = Array.from(
+    new Set(
+      messages
+        .filter((msg) => !msg.deletedAt && msg.mediaPath)
+        .map((msg) => msg.mediaPath!.trim())
+        .filter(Boolean)
+    )
+  );
+
+  if (uniquePaths.length > 0) {
+    try {
+      const { data: signedData, error: signedErr } = await supabase.storage
+        .from(CHAT_MEDIA_BUCKET)
+        .createSignedUrls(uniquePaths, 3600);
+
+      if (!signedErr && signedData) {
+        const signedMap = new Map<string, string>();
+        for (const item of signedData) {
+          if (item.path && item.signedUrl) {
+            signedMap.set(item.path, item.signedUrl);
+          }
+        }
+        for (const msg of messages) {
+          const p = msg.mediaPath?.trim();
+          if (p && signedMap.has(p)) {
+            msg.mediaUrl = signedMap.get(p) ?? msg.mediaUrl;
+          }
+        }
+      }
+    } catch (mediaErr) {
+      logSupabaseError(`${logContext} signedUrls`, mediaErr);
+    }
+  }
+
+  return messages;
+}
+
 export async function fetchAdminChatLogConversations(params?: {
   search?: string;
   typeFilter?: AdminChatLogTypeFilter;
@@ -808,47 +932,10 @@ export async function fetchAdminChatLogConversations(params?: {
     }
 
     const rows = (data as Array<Record<string, unknown>> | null) ?? [];
-    const conversations: AdminChatLogConversation[] = rows.map((row) => {
-      const rawParticipants = Array.isArray(row.participants)
-        ? (row.participants as Array<Record<string, unknown>>)
-        : [];
-
-      const participants: AdminChatLogParticipant[] = rawParticipants.map(
-        (p) => ({
-          id: String(p.id ?? ''),
-          displayName: String(p.display_name ?? 'Kullanıcı'),
-          username: String(p.username ?? ''),
-          avatarUrl: typeof p.avatar_url === 'string' ? p.avatar_url : null,
-          isVerified: Boolean(p.is_verified),
-          isGroupAdmin: Boolean(p.is_group_admin),
-        })
-      );
-
-      return {
-        conversationId: String(row.conversation_id ?? ''),
-        isGroup: Boolean(row.is_group),
-        title: typeof row.title === 'string' ? row.title : null,
-        avatarUrl: typeof row.avatar_url === 'string' ? row.avatar_url : null,
-        createdBy: typeof row.created_by === 'string' ? row.created_by : null,
-        createdAt: String(row.created_at ?? ''),
-        updatedAt: String(row.updated_at ?? ''),
-        lastMessageText:
-          typeof row.last_message_text === 'string'
-            ? row.last_message_text
-            : null,
-        lastMessageAt:
-          typeof row.last_message_at === 'string' ? row.last_message_at : null,
-        lastMessageSenderName:
-          typeof row.last_message_sender_name === 'string'
-            ? row.last_message_sender_name
-            : null,
-        messageCount: Number(row.message_count ?? 0),
-        memberCount: Number(row.member_count ?? participants.length),
-        participants,
-      };
-    });
-
-    return { conversations, error: null };
+    return {
+      conversations: mapGroupedConversationRows(rows),
+      error: null,
+    };
   } catch (err) {
     logSupabaseError('fetchAdminChatLogConversations exception', err);
     return {
@@ -894,83 +981,118 @@ export async function fetchAdminConversationMessages(params: {
     }
 
     const rows = (data as Array<Record<string, unknown>> | null) ?? [];
-    const messages: AdminChatLogMessage[] = rows.map((row) => {
-      const deletedAt =
-        typeof row.deleted_at === 'string' ? row.deleted_at : null;
-      const isDeleted = Boolean(deletedAt);
-
-      return {
-        messageId: String(row.message_id ?? ''),
-        conversationId: String(row.conversation_id ?? params.conversationId),
-        senderId: typeof row.sender_id === 'string' ? row.sender_id : null,
-        senderName: String(row.sender_name ?? 'Kullanıcı'),
-        senderUsername: String(row.sender_username ?? ''),
-        senderAvatarUrl:
-          typeof row.sender_avatar_url === 'string'
-            ? row.sender_avatar_url
-            : null,
-        senderIsVerified: Boolean(row.sender_is_verified),
-        body: isDeleted ? '' : String(row.body ?? ''),
-        messageType:
-          !isDeleted && row.message_type === 'image' ? 'image' : 'text',
-        hasMedia: !isDeleted && Boolean(row.has_media),
-        mediaPath:
-          !isDeleted && typeof row.media_path === 'string'
-            ? row.media_path
-            : null,
-        mediaUrl:
-          !isDeleted && typeof row.media_url === 'string'
-            ? row.media_url
-            : null,
-        editedAt:
-          !isDeleted && typeof row.edited_at === 'string'
-            ? row.edited_at
-            : null,
-        deletedAt,
-        deletedBy: typeof row.deleted_by === 'string' ? row.deleted_by : null,
-        deletedByName:
-          typeof row.deleted_by_name === 'string' ? row.deleted_by_name : null,
-        createdAt: String(row.created_at ?? ''),
-      };
-    });
-
-    const uniquePaths = Array.from(
-      new Set(
-        messages
-          .filter((msg) => !msg.deletedAt && msg.mediaPath)
-          .map((msg) => msg.mediaPath!.trim())
-          .filter(Boolean)
-      )
+    const messages = await mapGroupedMessageRowsWithSignedMedia(
+      rows,
+      params.conversationId,
+      'fetchAdminConversationMessages'
     );
-
-    if (uniquePaths.length > 0) {
-      try {
-        const { data: signedData, error: signedErr } = await supabase.storage
-          .from(CHAT_MEDIA_BUCKET)
-          .createSignedUrls(uniquePaths, 3600);
-
-        if (!signedErr && signedData) {
-          const signedMap = new Map<string, string>();
-          for (const item of signedData) {
-            if (item.path && item.signedUrl) {
-              signedMap.set(item.path, item.signedUrl);
-            }
-          }
-          for (const msg of messages) {
-            const p = msg.mediaPath?.trim();
-            if (p && signedMap.has(p)) {
-              msg.mediaUrl = signedMap.get(p) ?? msg.mediaUrl;
-            }
-          }
-        }
-      } catch (mediaErr) {
-        logSupabaseError('fetchAdminConversationMessages signedUrls', mediaErr);
-      }
-    }
 
     return { messages, error: null };
   } catch (err) {
     logSupabaseError('fetchAdminConversationMessages exception', err);
+    return {
+      messages: [],
+      error: 'Sohbet mesajları alınırken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function fetchStaffChatLogConversations(params?: {
+  search?: string;
+  typeFilter?: AdminChatLogTypeFilter;
+  limit?: number;
+}): Promise<{ conversations: AdminChatLogConversation[]; error: string | null }> {
+  if (!supabase) {
+    return {
+      conversations: [],
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc(
+      'staff_list_chat_log_conversations',
+      {
+        p_search: params?.search?.trim() || null,
+        p_type: params?.typeFilter ?? 'all',
+        p_limit: params?.limit ?? 150,
+      }
+    );
+
+    if (error) {
+      logSupabaseError('staff_list_chat_log_conversations', error);
+      if (isMissingModerationSchemaError(error)) {
+        return {
+          conversations: [],
+          error:
+            'Moderatör sohbet logları RPC fonksiyonu veritabanında bulunamadı. Lütfen supabase/migrations/20261128_moderator_grouped_chat_logs.sql dosyasını Supabase SQL Editor üzerinde çalıştırın.',
+        };
+      }
+      return {
+        conversations: [],
+        error: mapModerationError(error, 'Sohbet listesi yüklenemedi.'),
+      };
+    }
+
+    const rows = (data as Array<Record<string, unknown>> | null) ?? [];
+    return {
+      conversations: mapGroupedConversationRows(rows),
+      error: null,
+    };
+  } catch (err) {
+    logSupabaseError('fetchStaffChatLogConversations exception', err);
+    return {
+      conversations: [],
+      error: 'Sohbet listesi alınırken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+export async function fetchStaffConversationMessages(params: {
+  conversationId: string;
+  limit?: number;
+}): Promise<{ messages: AdminChatLogMessage[]; error: string | null }> {
+  if (!supabase) {
+    return {
+      messages: [],
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc(
+      'staff_list_conversation_messages',
+      {
+        p_conversation_id: params.conversationId,
+        p_limit: params.limit ?? 500,
+      }
+    );
+
+    if (error) {
+      logSupabaseError('staff_list_conversation_messages', error);
+      if (isMissingModerationSchemaError(error)) {
+        return {
+          messages: [],
+          error:
+            'Moderatör sohbet mesaj logu RPC fonksiyonu veritabanında bulunamadı. Lütfen supabase/migrations/20261128_moderator_grouped_chat_logs.sql dosyasını Supabase SQL Editor üzerinde çalıştırın.',
+        };
+      }
+      return {
+        messages: [],
+        error: mapModerationError(error, 'Sohbet mesajları yüklenemedi.'),
+      };
+    }
+
+    const rows = (data as Array<Record<string, unknown>> | null) ?? [];
+    const messages = await mapGroupedMessageRowsWithSignedMedia(
+      rows,
+      params.conversationId,
+      'fetchStaffConversationMessages'
+    );
+
+    return { messages, error: null };
+  } catch (err) {
+    logSupabaseError('fetchStaffConversationMessages exception', err);
     return {
       messages: [],
       error: 'Sohbet mesajları alınırken bağlantı hatası oluştu.',
