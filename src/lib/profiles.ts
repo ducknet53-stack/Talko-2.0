@@ -207,12 +207,22 @@ export function mapProfileToDirectoryItem(
   };
 }
 
-export async function checkUsernameAvailability(
-  candidate: string
-): Promise<{ available: boolean; error: string | null }> {
+export type UsernameAvailabilityStatus =
+  | 'available'
+  | 'taken'
+  | 'invalid'
+  | 'error';
+
+export async function checkUsernameAvailability(candidate: string): Promise<{
+  available: boolean;
+  status: UsernameAvailabilityStatus;
+  error: string | null;
+  rpcMissing?: boolean;
+}> {
   if (!supabase) {
     return {
       available: false,
+      status: 'error',
       error: 'Supabase bağlantısı henüz yapılandırılmadı.',
     };
   }
@@ -220,7 +230,7 @@ export async function checkUsernameAvailability(
   const trimmed = candidate.trim();
   const formatError = validateUsername(trimmed);
   if (formatError) {
-    return { available: false, error: formatError };
+    return { available: false, status: 'invalid', error: formatError };
   }
 
   try {
@@ -230,21 +240,36 @@ export async function checkUsernameAvailability(
 
     if (error) {
       logSupabaseError('is_username_available', error);
-      // If RPC isn't installed yet, let signUp handle DB constraint safely
-      return { available: true, error: null };
+      const msg = (error.message ?? '').toLowerCase();
+      const rpcMissing =
+        error.code === '42883' ||
+        error.code === 'PGRST202' ||
+        msg.includes('could not find the function') ||
+        msg.includes('does not exist');
+      return {
+        available: false,
+        status: 'error',
+        error: 'Kullanıcı adı şu anda kontrol edilemedi.',
+        rpcMissing,
+      };
     }
 
     if (data === false) {
       return {
         available: false,
-        error: 'Bu kullanıcı adı zaten alınmış. Lütfen başka bir ad seçin.',
+        status: 'taken',
+        error: 'Bu kullanıcı adı kullanılıyor',
       };
     }
 
-    return { available: true, error: null };
+    return { available: true, status: 'available', error: null };
   } catch (err) {
     logSupabaseError('is_username_available exception', err);
-    return { available: true, error: null };
+    return {
+      available: false,
+      status: 'error',
+      error: 'Kullanıcı adı kontrolü sırasında bağlantı hatası oluştu.',
+    };
   }
 }
 
@@ -414,6 +439,30 @@ export async function fetchDirectoryProfiles(
   }
 
   try {
+    const rpcRes = await supabase.rpc('list_directory_profiles');
+    if (!rpcRes.error) {
+      const mapped =
+        (rpcRes.data as ProfileRecord[] | null)?.map(
+          mapProfileToDirectoryItem
+        ) ?? [];
+      return { users: mapped, error: null };
+    }
+
+    const rpcErrMsg = (rpcRes.error.message ?? '').toLowerCase();
+    const isMissingRpc =
+      rpcRes.error.code === '42883' ||
+      rpcRes.error.code === 'PGRST202' ||
+      rpcErrMsg.includes('could not find the function') ||
+      rpcErrMsg.includes('does not exist');
+
+    if (!isMissingRpc) {
+      logSupabaseError('fetchDirectoryProfiles rpc', rpcRes.error);
+      return {
+        users: [],
+        error: 'Kullanıcı listesi yüklenemedi.',
+      };
+    }
+
     let result = await supabase
       .from('profiles')
       .select(DIRECTORY_SELECT_FIELDS)

@@ -85,6 +85,7 @@ interface ChatWorkspaceProps {
   targetAvatarUrl?: string | null;
   targetIsOnline?: boolean;
   targetIsVerified?: boolean;
+  targetIsBanned?: boolean;
   verifiedBadgeUrl?: string | null;
   activeMute?: ActiveMuteInfo | null;
   typingText?: string | null;
@@ -192,6 +193,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   targetAvatarUrl,
   targetIsOnline = false,
   targetIsVerified = false,
+  targetIsBanned = false,
   verifiedBadgeUrl = null,
   activeMute = null,
   typingText = null,
@@ -451,9 +453,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   ]);
 
   const isMuted = Boolean(activeMute);
+  const isComposerBlocked = isMuted || targetIsBanned;
 
   useEffect(() => {
-    if (!isMuted) return;
+    if (!isComposerBlocked) return;
     stopTyping();
     setEmojiOpen(false);
     clearPendingImage();
@@ -461,7 +464,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       setEditingMessage(null);
       setDraft('');
     }
-  }, [isMuted, clearPendingImage, stopTyping]);
+  }, [isComposerBlocked, clearPendingImage, stopTyping]);
 
   useEffect(() => {
     if (!editingMessage) return;
@@ -802,7 +805,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const handleSubmit = useCallback(
     async (e?: React.FormEvent) => {
       if (e) e.preventDefault();
-      if (!hasTarget || isMuted || sending || uploadingImage || savingEdit) {
+      if (
+        !hasTarget ||
+        isComposerBlocked ||
+        sending ||
+        uploadingImage ||
+        savingEdit
+      ) {
         return;
       }
 
@@ -839,7 +848,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       handleSaveEdit,
       handleSendPendingImage,
       hasTarget,
-      isMuted,
+      isComposerBlocked,
       onSendImage,
       onSendMessage,
       pendingImage,
@@ -925,12 +934,23 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           : undefined;
 
       const canEdit =
-        !isMuted && isPersisted && isOutgoing && Boolean(onEditMessage);
-      const canDelete = isPersisted && isOutgoing && Boolean(onDeleteMessage);
+        !isComposerBlocked &&
+        isPersisted &&
+        isOutgoing &&
+        Boolean(onEditMessage);
+      const canDelete =
+        !targetIsBanned &&
+        isPersisted &&
+        isOutgoing &&
+        Boolean(onDeleteMessage);
       const canCopy = isPersisted && hasCopyableText;
       const canReport =
-        isPersisted && !isOutgoing && Boolean(onReportMessage);
+        !targetIsBanned &&
+        isPersisted &&
+        !isOutgoing &&
+        Boolean(onReportMessage);
       const canViewProfile =
+        !targetIsBanned &&
         isPersisted &&
         !isOutgoing &&
         Boolean(
@@ -952,7 +972,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       };
     },
     [
-      isMuted,
+      isComposerBlocked,
       mode,
       onDeleteMessage,
       onEditMessage,
@@ -960,6 +980,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       onOpenTargetProfile,
       onReportMessage,
       participantsById,
+      targetIsBanned,
     ]
   );
 
@@ -1013,18 +1034,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     targetSubtitle ?? (mode === 'group' ? 'Grup konuşması' : undefined);
   const combinedError = localActionError || localMediaError || sendError;
   const canSaveEdit = Boolean(
-    !isMuted &&
+    !isComposerBlocked &&
       editingMessage &&
       !savingEdit &&
       (editingMessage.isImage || Boolean(draft.trim()))
   );
   const canSend =
-    !isMuted &&
+    !isComposerBlocked &&
     !sending &&
     !uploadingImage &&
     !savingEdit &&
     (Boolean(pendingImage) || Boolean(draft.trim()));
-  const canOpenProfile = Boolean(onOpenTargetProfile);
+  const canOpenProfile = Boolean(onOpenTargetProfile) && !targetIsBanned;
 
   return (
     <div className="flex flex-col h-full min-h-0 min-w-0 bg-slate-50 dark:bg-gray-950 transition-colors">
@@ -1122,7 +1143,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     iconStrokeWidth={1.85}
                   />
                 </div>
-                {mode === 'chat' && (
+                {mode === 'chat' && !targetIsBanned && (
                   <PresenceDot
                     isOnline={targetIsOnline}
                     size="xs"
@@ -1136,7 +1157,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <h2 className="font-semibold text-sm sm:text-base text-gray-900 dark:text-white leading-tight truncate">
                     {resolvedTitle}
                   </h2>
-                  {mode === 'chat' && (
+                  {mode === 'chat' && !targetIsBanned && (
                     <VerifiedBadge
                       isVerified={targetIsVerified}
                       badgeUrl={verifiedBadgeUrl}
@@ -1144,18 +1165,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     />
                   )}
                 </div>
-                {typingText ? (
+                {typingText && !targetIsBanned ? (
                   <p className="text-xs text-[#0066FF] dark:text-blue-400 font-medium truncate">
                     {typingText}
                   </p>
                 ) : resolvedSubtitle ? (
                   <p
                     className={`text-xs font-medium truncate ${
-                      mode === 'chat'
-                        ? targetIsOnline
-                          ? 'text-emerald-600 dark:text-emerald-400'
-                          : 'text-gray-500 dark:text-gray-400'
-                        : 'text-[#0066FF] dark:text-blue-400'
+                      targetIsBanned
+                        ? 'text-red-600 dark:text-red-400'
+                        : mode === 'chat'
+                          ? targetIsOnline
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-gray-500 dark:text-gray-400'
+                          : 'text-[#0066FF] dark:text-blue-400'
                     }`}
                   >
                     {resolvedSubtitle}
@@ -1569,6 +1592,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
       {/* Classic Talko Auto-Expanding Composer with Emoji & Media Picker */}
       <footer className="shrink-0 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 transition-colors">
+        {targetIsBanned && (
+          <div
+            role="status"
+            className="w-full max-w-3xl mx-auto mb-2.5 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/35 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-red-900 dark:text-red-200"
+          >
+            <Ban className="w-4 h-4 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-semibold">
+                Bu hesap banlandığı için mesaj gönderemezsiniz.
+              </p>
+              <p className="text-[11px] text-red-800/90 dark:text-red-300/90">
+                Eski mesaj geçmişi korunmaktadır; ancak ban kaldırılana kadar bu
+                sohbete yeni mesaj gönderilemez.
+              </p>
+            </div>
+          </div>
+        )}
+
         {activeMute && (
           <div
             role="status"
@@ -1736,7 +1777,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             onClick={() => setEmojiOpen((prev) => !prev)}
             aria-label="Emoji seç"
             aria-expanded={emojiOpen}
-            disabled={isMuted || uploadingImage}
+            disabled={isComposerBlocked || uploadingImage}
             className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
               emojiOpen
                 ? 'bg-blue-50 dark:bg-blue-950/60 text-[#0066FF] dark:text-blue-400'
@@ -1759,7 +1800,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
-                disabled={isMuted || uploadingImage || sending || savingEdit}
+                disabled={
+                  isComposerBlocked || uploadingImage || sending || savingEdit
+                }
                 aria-label="Fotoğraf ekle"
                 title={`Fotoğraf gönder (En fazla ${MAX_IMAGE_SIZE_LABEL})`}
                 className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-gray-500 hover:text-[#0066FF] dark:text-gray-400 dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
@@ -1776,27 +1819,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             onChange={(e) => {
               const nextValue = e.target.value;
               setDraft(nextValue);
-              if (!editingMessage && !isMuted) {
+              if (!editingMessage && !isComposerBlocked) {
                 signalTyping(nextValue);
               }
             }}
             onKeyDown={handleKeyDown}
             placeholder={
-              isMuted
-                ? 'Hesabınız susturulduğu için mesaj gönderemezsiniz.'
-                : editingMessage
-                  ? editingMessage.isImage
-                    ? 'Fotoğraf açıklamasını düzenleyin...'
-                    : 'Mesajınızı düzenleyin...'
-                  : pendingImage
-                    ? 'Görsele açıklama ekleyin (isteğe bağlı)...'
-                    : 'Mesajınızı yazın...'
+              targetIsBanned
+                ? 'Bu hesap banlandığı için mesaj gönderemezsiniz.'
+                : isMuted
+                  ? 'Hesabınız susturulduğu için mesaj gönderemezsiniz.'
+                  : editingMessage
+                    ? editingMessage.isImage
+                      ? 'Fotoğraf açıklamasını düzenleyin...'
+                      : 'Mesajınızı düzenleyin...'
+                    : pendingImage
+                      ? 'Görsele açıklama ekleyin (isteğe bağlı)...'
+                      : 'Mesajınızı yazın...'
             }
             aria-label={
               editingMessage ? 'Mesajınızı düzenleyin' : 'Mesajınızı yazın'
             }
             dir="auto"
-            disabled={isMuted || uploadingImage || savingEdit}
+            disabled={isComposerBlocked || uploadingImage || savingEdit}
             className="flex-1 min-w-0 min-h-[44px] max-h-32 bg-gray-100 dark:bg-gray-800 border border-transparent rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:outline-none transition-all resize-none overflow-y-auto break-words [overflow-wrap:anywhere] disabled:opacity-60 disabled:cursor-not-allowed"
           />
 

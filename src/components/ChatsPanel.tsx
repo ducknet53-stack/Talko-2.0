@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
+import { sortChatsByLatest } from '../lib/messages';
 import type { ChatSummary, ProfileRecord, UserRole } from '../types/talko';
 import { PresenceDot } from './PresenceDot';
 import { TalkoLogo } from './TalkoLogo';
@@ -53,10 +54,11 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
     onSelectChat,
   }) => {
     const normalizedQuery = searchQuery.trim().toLocaleLowerCase('tr-TR');
+    const sortedChats = useMemo(() => sortChatsByLatest(chats), [chats]);
     const filteredChats = useMemo(
       () =>
         normalizedQuery
-          ? chats.filter(
+          ? sortedChats.filter(
               (chat) =>
                 chat.displayName
                   .toLocaleLowerCase('tr-TR')
@@ -68,8 +70,8 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                   .toLocaleLowerCase('tr-TR')
                   .includes(normalizedQuery)
             )
-          : chats,
-      [chats, normalizedQuery]
+          : sortedChats,
+      [normalizedQuery, sortedChats]
     );
 
     const isStaff = userRole === 'admin' || userRole === 'moderator';
@@ -220,7 +222,7 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                           iconClassName="w-5 h-5"
                         />
                       </div>
-                      {!chat.isGroup && chat.otherUserId && (
+                      {!chat.isGroup && chat.otherUserId && !chat.otherIsBanned && (
                         <PresenceDot
                           isOnline={Boolean(onlineUserIds?.has(chat.otherUserId))}
                           size="sm"
@@ -230,7 +232,7 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between mb-0.5 min-w-0">
-                        <div className="flex items-center gap-1 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
                           <p
                             className={`font-semibold text-sm truncate ${
                               isSelected
@@ -240,28 +242,47 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                           >
                             {chat.displayName}
                           </p>
-                          {!chat.isGroup && (
+                          {!chat.isGroup && !chat.otherIsBanned && (
                             <VerifiedBadge
                               isVerified={chat.otherIsVerified}
                               badgeUrl={verifiedBadgeUrl}
                               size="xs"
                             />
                           )}
+                          {!chat.isGroup && chat.otherIsBanned && (
+                            <span className="text-[11px] font-semibold text-red-600 dark:text-red-400 shrink-0">
+                              • Banlı
+                            </span>
+                          )}
                         </div>
-                        <span className="text-xs text-gray-400 dark:text-gray-500 whitespace-nowrap ml-2 shrink-0 tabular-nums">
+                        <span
+                          className={`text-xs whitespace-nowrap ml-2 shrink-0 tabular-nums ${
+                            chat.unreadCount > 0
+                              ? 'text-[#0066FF] dark:text-blue-400 font-semibold'
+                              : 'text-gray-400 dark:text-gray-500'
+                          }`}
+                        >
                           {chat.lastMessageAt ?? ''}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs text-gray-500 dark:text-gray-400 truncate min-w-0">
+                        <p
+                          className={`text-xs truncate min-w-0 ${
+                            chat.unreadCount > 0
+                              ? 'text-gray-800 dark:text-gray-200 font-medium'
+                              : 'text-gray-500 dark:text-gray-400'
+                          }`}
+                        >
                           {chat.lastMessagePreview ??
                             (chat.isGroup ? 'Henüz mesaj yok' : '')}
                         </p>
                         {chat.unreadCount > 0 && (
                           <span
                             aria-label={`${chat.unreadCount} okunmamış mesaj`}
-                            className="w-2.5 h-2.5 rounded-full bg-[#0066FF] dark:bg-blue-400 shrink-0"
-                          />
+                            className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#0066FF] dark:bg-blue-500 text-white text-[11px] font-bold inline-flex items-center justify-center text-center leading-none tabular-nums shrink-0"
+                          >
+                            {chat.unreadCount > 99 ? '99+' : chat.unreadCount}
+                          </span>
                         )}
                       </div>
                     </div>

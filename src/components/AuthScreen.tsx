@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -9,6 +10,7 @@ import {
   Moon,
   RefreshCw,
   Sun,
+  X,
 } from 'lucide-react';
 import {
   checkUsernameAvailability,
@@ -31,6 +33,14 @@ interface AuthScreenProps {
 
 type AuthMode = 'signin' | 'signup';
 
+type LiveUsernameCheckState =
+  | { status: 'idle' }
+  | { status: 'invalid'; message: string }
+  | { status: 'checking' }
+  | { status: 'available' }
+  | { status: 'taken' }
+  | { status: 'error'; message: string };
+
 export const AuthScreen: React.FC<AuthScreenProps> = ({
   theme,
   onThemeChange,
@@ -42,6 +52,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
+  const [usernameCheck, setUsernameCheck] = useState<LiveUsernameCheckState>({
+    status: 'idle',
+  });
+  const usernameCheckSeqRef = useRef(0);
   const [submitting, setSubmitting] = useState(false);
   const [resendingEmail, setResendingEmail] = useState(false);
   const [pendingVerificationEmail, setPendingVerificationEmail] = useState<
@@ -49,6 +63,56 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   >(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const seq = ++usernameCheckSeqRef.current;
+
+    if (mode !== 'signup') {
+      setUsernameCheck({ status: 'idle' });
+      return;
+    }
+
+    const trimmed = username.trim();
+    if (!trimmed) {
+      setUsernameCheck({ status: 'idle' });
+      return;
+    }
+
+    const formatErr = validateUsername(trimmed);
+    if (formatErr) {
+      setUsernameCheck({ status: 'invalid', message: formatErr });
+      return;
+    }
+
+    setUsernameCheck({ status: 'checking' });
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const res = await checkUsernameAvailability(trimmed);
+        if (usernameCheckSeqRef.current !== seq) return;
+
+        if (res.status === 'available') {
+          setUsernameCheck({ status: 'available' });
+        } else if (res.status === 'taken') {
+          setUsernameCheck({ status: 'taken' });
+        } else if (res.status === 'invalid') {
+          setUsernameCheck({
+            status: 'invalid',
+            message: res.error || 'Kullanıcı adı kurallara uymuyor.',
+          });
+        } else {
+          setUsernameCheck({
+            status: 'error',
+            message: res.error || 'Kullanıcı adı şu anda kontrol edilemedi.',
+          });
+        }
+      })();
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [mode, username]);
 
   const switchMode = (nextMode: AuthMode) => {
     setMode(nextMode);
@@ -168,13 +232,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         return;
       }
 
-      // Sign-up flow: verify username uniqueness first
-      const { available, error: availError } = await checkUsernameAvailability(
-        username
-      );
-      if (!available) {
+      // Sign-up flow: verify username uniqueness against Supabase first
+      const availRes = await checkUsernameAvailability(username);
+      if (availRes.status === 'taken') {
+        setUsernameCheck({ status: 'taken' });
+        setErrorMsg('Bu kullanıcı adı kullanılıyor. Lütfen başka bir ad deneyin.');
+        return;
+      }
+      if (availRes.status === 'invalid') {
+        setUsernameCheck({
+          status: 'invalid',
+          message: availRes.error || 'Kullanıcı adı kurallara uymuyor.',
+        });
+        setErrorMsg(availRes.error || 'Kullanıcı adı kurallara uymuyor.');
+        return;
+      }
+      if (availRes.status === 'error' && !availRes.rpcMissing) {
+        setUsernameCheck({
+          status: 'error',
+          message: availRes.error || 'Kullanıcı adı kontrol edilemedi.',
+        });
         setErrorMsg(
-          availError || 'Bu kullanıcı adı zaten alınmış. Başka bir ad deneyin.'
+          availRes.error ||
+            'Kullanıcı adı kontrolü tamamlanamadı. Lütfen tekrar deneyin.'
         );
         return;
       }
@@ -199,6 +279,16 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       if (error) {
         logSupabaseError('signUp', error);
         setPendingVerificationEmail(null);
+        if (error.message.toLowerCase().includes('database error saving new user')) {
+          const recheck = await checkUsernameAvailability(cleanUsername);
+          if (recheck.status === 'taken') {
+            setUsernameCheck({ status: 'taken' });
+            setErrorMsg(
+              'Bu kullanıcı adı kullanılıyor. Lütfen başka bir kullanıcı adı seçin.'
+            );
+            return;
+          }
+        }
         setErrorMsg(mapAuthError(error));
         return;
       }
@@ -467,11 +557,76 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         required
                         maxLength={24}
                         autoComplete="username"
+                        aria-describedby="auth-username-status"
+                        aria-invalid={
+                          usernameCheck.status === 'taken' ||
+                          usernameCheck.status === 'invalid'
+                        }
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
                         placeholder="kullanici_adi"
-                        className="w-full h-11 pl-8 pr-3.5 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:border-transparent outline-none transition-all"
+                        className={`w-full h-11 pl-8 pr-10 rounded-xl bg-gray-50 dark:bg-gray-800 border text-sm text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:border-transparent outline-none transition-all ${
+                          usernameCheck.status === 'taken'
+                            ? 'border-red-400 dark:border-red-700 focus:ring-red-500'
+                            : usernameCheck.status === 'available'
+                              ? 'border-emerald-400 dark:border-emerald-700 focus:ring-emerald-500'
+                              : 'border-gray-200 dark:border-gray-700 focus:ring-[#0066FF]'
+                        }`}
                       />
+                      <span className="absolute right-3 flex items-center justify-center pointer-events-none">
+                        {usernameCheck.status === 'checking' && (
+                          <Loader2
+                            className="w-4 h-4 animate-spin text-[#0066FF] dark:text-blue-400"
+                            aria-hidden="true"
+                          />
+                        )}
+                        {usernameCheck.status === 'available' && (
+                          <Check
+                            className="w-4 h-4 text-emerald-600 dark:text-emerald-400"
+                            aria-hidden="true"
+                          />
+                        )}
+                        {usernameCheck.status === 'taken' && (
+                          <X
+                            className="w-4 h-4 text-red-600 dark:text-red-400"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </span>
+                    </div>
+                    <div
+                      id="auth-username-status"
+                      aria-live="polite"
+                      className="min-h-[18px]"
+                    >
+                      {usernameCheck.status === 'checking' ? (
+                        <p className="text-xs text-[#0066FF] dark:text-blue-400 inline-flex items-center gap-1.5">
+                          <Loader2
+                            className="w-3.5 h-3.5 animate-spin shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>Kontrol ediliyor…</span>
+                        </p>
+                      ) : usernameCheck.status === 'available' ? (
+                        <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1">
+                          <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Kullanıcı adı kullanılabilir</span>
+                        </p>
+                      ) : usernameCheck.status === 'taken' ? (
+                        <p className="text-xs font-medium text-red-600 dark:text-red-400 inline-flex items-center gap-1">
+                          <X className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Bu kullanıcı adı kullanılıyor</span>
+                        </p>
+                      ) : usernameCheck.status === 'invalid' ||
+                        usernameCheck.status === 'error' ? (
+                        <p className="text-xs text-amber-700 dark:text-amber-400">
+                          {usernameCheck.message}
+                        </p>
+                      ) : (
+                        <p className="text-xs text-gray-500 dark:text-gray-400">
+                          3–24 karakter; harf, rakam, nokta (.) ve alt çizgi (_) kullanın.
+                        </p>
+                      )}
                     </div>
                   </div>
                 </>

@@ -22,6 +22,7 @@ interface UserProfileCardModalProps {
   onClose: () => void;
   onOpenDirectChat: (user: UserDirectoryItem) => void;
   onProfileRefreshed?: (user: UserDirectoryItem) => void;
+  onProfileUnavailable?: (userId: string) => void;
 }
 
 function formatJoinedDate(isoDate?: string | null): string | null {
@@ -43,15 +44,18 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
   onClose,
   onOpenDirectChat,
   onProfileRefreshed,
+  onProfileUnavailable,
 }) => {
   const [liveUser, setLiveUser] = useState<UserDirectoryItem | null>(user);
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [nowTick, setNowTick] = useState(() => new Date());
 
   useEffect(() => {
     setLiveUser(user);
     setFetchError(null);
+    setUnavailable(false);
   }, [user]);
 
   useEffect(() => {
@@ -69,22 +73,28 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
     let active = true;
     setLoading(true);
     setFetchError(null);
+    setUnavailable(false);
 
     void fetchProfileById(user.id).then((res) => {
       if (!active) return;
       setLoading(false);
       if (res.user) {
         setLiveUser(res.user);
+        setUnavailable(false);
         onProfileRefreshed?.(res.user);
       } else if (res.error) {
         setFetchError(res.error);
+        if (res.error === 'Kullanıcı profili bulunamadı.') {
+          setUnavailable(true);
+          onProfileUnavailable?.(user.id);
+        }
       }
     });
 
     return () => {
       active = false;
     };
-  }, [open, user?.id, onProfileRefreshed]);
+  }, [open, user?.id, onProfileRefreshed, onProfileUnavailable]);
 
   useEffect(() => {
     if (!open) return;
@@ -249,11 +259,25 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
               )}
             </div>
 
+            {unavailable && (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3 flex items-start gap-2 text-xs text-red-700 dark:text-red-300"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  Bu kullanıcı hesabı banlanmış veya şu anda kullanılamıyor. Özel
+                  sohbet başlatılamaz.
+                </span>
+              </div>
+            )}
+
             <div className="pt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
               <button
                 type="button"
+                disabled={unavailable}
                 onClick={() => onOpenDirectChat(liveUser)}
-                className="flex-1 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] active:scale-[0.99] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
+                className="flex-1 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] active:scale-[0.99] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
               >
                 <MessageSquarePlus className="w-4 h-4 shrink-0" />
                 <span>Özel Sohbeti Aç</span>

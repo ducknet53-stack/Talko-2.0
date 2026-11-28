@@ -87,6 +87,7 @@ export interface ChatSummary {
   otherAbout?: string | null;
   otherLastSeenAt?: string | null;
   otherIsVerified?: boolean;
+  otherIsBanned?: boolean;
   avatarUrl: string | null;
   lastMessagePreview: string | null;
   lastMessageAt: string | null;

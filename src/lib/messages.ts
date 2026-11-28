@@ -36,6 +36,7 @@ interface ConversationRpcRow {
   other_about: string | null;
   other_last_seen_at?: string | null;
   other_is_verified?: boolean | null;
+  other_is_banned?: boolean | null;
   last_message_text: string | null;
   last_message_at: string | null;
   last_message_sender_id: string | null;
@@ -181,7 +182,8 @@ function mapSchemaOrDbError(
   error: { code?: string; message?: string },
   fallback: string
 ): string {
-  const msg = (error.message ?? '').toLowerCase();
+  const rawMessage = (error.message ?? '').trim();
+  const msg = rawMessage.toLowerCase();
   if (
     error.code === '42P01' ||
     error.code === '42883' ||
@@ -191,7 +193,43 @@ function mapSchemaOrDbError(
   ) {
     return 'Mesajlaşma tabloları veya fonksiyonları veritabanında bulunamadı. Lütfen güncel supabase/schema.sql betiğini Supabase SQL Editor’da çalıştırın.';
   }
-  return error.message ? `${fallback} (${error.message})` : fallback;
+  if (
+    error.code === '42501' ||
+    msg.includes('row-level security') ||
+    msg.includes('permission denied')
+  ) {
+    return 'Bu sohbete şu anda mesaj gönderemezsiniz (ban veya susturma kısıtlaması bulunuyor).';
+  }
+  if (
+    msg.includes('banland') ||
+    msg.includes('susturuldu') ||
+    msg.includes('mesaj gönderilemez')
+  ) {
+    return rawMessage;
+  }
+  return rawMessage ? `${fallback} (${rawMessage})` : fallback;
+}
+
+export function sortChatsByLatest(chats: ChatSummary[]): ChatSummary[] {
+  if (chats.length <= 1) return chats;
+  return chats
+    .map((chat, index) => ({
+      chat,
+      index,
+      ts: chat.lastMessageAtIso ? Date.parse(chat.lastMessageAtIso) : Number.NaN,
+    }))
+    .sort((a, b) => {
+      const aValid = Number.isFinite(a.ts);
+      const bValid = Number.isFinite(b.ts);
+      if (aValid && bValid && b.ts !== a.ts) {
+        return b.ts - a.ts;
+      }
+      if (aValid !== bValid) {
+        return bValid ? 1 : -1;
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.chat);
 }
 
 export async function fetchMyConversations(): Promise<{
@@ -218,11 +256,12 @@ export async function fetchMyConversations(): Promise<{
 
     const rows = (data as ConversationRpcRow[] | null) ?? [];
     const chats: ChatSummary[] = rows.map((row) => {
+      const otherIsBanned = !row.is_group && Boolean(row.other_is_banned);
       const displayName = row.is_group
         ? row.title?.trim() || 'Grup Sohbeti'
         : row.other_display_name?.trim() ||
           row.other_username?.trim() ||
-          'Kullanıcı';
+          (otherIsBanned ? 'Banlı Kullanıcı' : 'Kullanıcı');
 
       return {
         id: row.conversation_id,
@@ -231,17 +270,24 @@ export async function fetchMyConversations(): Promise<{
         username: row.is_group ? undefined : (row.other_username ?? undefined),
         otherUserId: row.is_group ? null : row.other_user_id,
         otherAbout: row.is_group ? null : row.other_about,
-        otherLastSeenAt: row.is_group ? null : (row.other_last_seen_at ?? null),
-        otherIsVerified: row.is_group ? false : Boolean(row.other_is_verified),
+        otherLastSeenAt:
+          row.is_group || otherIsBanned
+            ? null
+            : (row.other_last_seen_at ?? null),
+        otherIsVerified:
+          row.is_group || otherIsBanned
+            ? false
+            : Boolean(row.other_is_verified),
+        otherIsBanned,
         avatarUrl: row.is_group ? row.avatar_url : row.other_avatar_url,
         lastMessagePreview: row.last_message_text,
         lastMessageAt: formatChatListTime(row.last_message_at),
         lastMessageAtIso: row.last_message_at,
-        unreadCount: Number(row.unread_count ?? 0),
+        unreadCount: Math.max(0, Number(row.unread_count ?? 0)),
       };
     });
 
-    return { chats, error: null };
+    return { chats: sortChatsByLatest(chats), error: null };
   } catch (err) {
     logSupabaseError('list_my_conversations exception', err);
     return {

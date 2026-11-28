@@ -23,6 +23,7 @@ import {
   fetchGroupDetails,
   fetchMyConversations,
   findDirectConversation,
+  formatChatListTime,
   formatMessageTime,
   mapMessageRecordToItem,
   markConversationRead,
@@ -30,6 +31,7 @@ import {
   resolveChatMediaSignedUrl,
   sendDirectImageMessage,
   sendPersistentMessage,
+  sortChatsByLatest,
   type GroupDetails,
 } from './lib/messages';
 import {
@@ -182,6 +184,9 @@ export default function App() {
     useState<MyModerationStatus>(DEFAULT_MODERATION_STATUS);
   const [moderationSchemaReady, setModerationSchemaReady] = useState(false);
   const [moderationLoading, setModerationLoading] = useState(false);
+  const [moderationResolvedUserId, setModerationResolvedUserId] = useState<
+    string | null
+  >(null);
   const [staffPanelOpen, setStaffPanelOpen] = useState(false);
 
   const activeConversationIdRef = useRef<string | null>(null);
@@ -303,6 +308,7 @@ export default function App() {
         setModerationStatus(DEFAULT_MODERATION_STATUS);
         setModerationSchemaReady(false);
         setModerationLoading(false);
+        setModerationResolvedUserId(null);
         setStaffPanelOpen(false);
         wasBannedRef.current = false;
       }
@@ -399,12 +405,12 @@ export default function App() {
           typeof document === 'undefined' ||
           document.visibilityState === 'visible';
         if (markRead && isPageVisible) {
-          void markConversationRead(conversationId, userId);
           setConversations((prev) =>
             prev.map((c) =>
               c.id === conversationId ? { ...c, unreadCount: 0 } : c
             )
           );
+          await markConversationRead(conversationId, userId);
         } else {
           void markConversationsDelivered([conversationId]);
         }
@@ -444,10 +450,27 @@ export default function App() {
         setModerationStatus(modRes.status);
         wasBannedRef.current = Boolean(modRes.status.activeBan);
       }
+      setModerationResolvedUserId(userId);
       setModerationLoading(false);
 
       if (!modRes.error && modRes.status.activeBan) {
+        activeConversationIdRef.current = null;
+        setOwnProfile(null);
+        setOwnProfileError(null);
         setStaffPanelOpen(false);
+        setOwnProfileOpen(false);
+        setProfileCardUser(null);
+        setGroupInfoModalOpen(false);
+        setActiveModal(null);
+        setActiveConversationId(null);
+        setActiveMessages([]);
+        setSelectedUser(null);
+        setGroupParticipants([]);
+        setParticipantReceipts([]);
+        setActiveGroupDetails(null);
+        setMobileRightOpen(false);
+        setOnlineUserIds(new Set());
+        setTypingUsersById({});
         setDirectoryUsers([]);
         setConversations([]);
         setDirectoryLoading(false);
@@ -484,20 +507,21 @@ export default function App() {
           (c) => c.id === saved.conversationId
         );
         if (matchedChat) {
-          const matchedUser =
-            dirRes.users.find((u) => u.id === matchedChat.otherUserId) ??
-            (matchedChat.otherUserId
-              ? {
-                  id: matchedChat.otherUserId,
-                  displayName: matchedChat.displayName,
-                  username: matchedChat.username ?? '',
-                  avatarUrl: matchedChat.avatarUrl,
-                  about: matchedChat.otherAbout,
-                  lastSeenAt: matchedChat.otherLastSeenAt ?? null,
-                  role: 'user' as const,
-                  isVerified: matchedChat.otherIsVerified ?? false,
-                }
-              : null);
+          const matchedUser = matchedChat.otherIsBanned
+            ? null
+            : (dirRes.users.find((u) => u.id === matchedChat.otherUserId) ??
+              (matchedChat.otherUserId
+                ? {
+                    id: matchedChat.otherUserId,
+                    displayName: matchedChat.displayName,
+                    username: matchedChat.username ?? '',
+                    avatarUrl: matchedChat.avatarUrl,
+                    about: matchedChat.otherAbout,
+                    lastSeenAt: matchedChat.otherLastSeenAt ?? null,
+                    role: 'user' as const,
+                    isVerified: matchedChat.otherIsVerified ?? false,
+                  }
+                : null));
           setSelectedUser(matchedUser);
           workspaceModeRef.current = matchedChat.isGroup ? 'group' : 'chat';
           setWorkspaceMode(matchedChat.isGroup ? 'group' : 'chat');
@@ -544,8 +568,21 @@ export default function App() {
     const nextBanned = Boolean(res.status.activeBan);
     wasBannedRef.current = nextBanned;
     setModerationStatus(res.status);
+    setModerationResolvedUserId(userId);
 
     if (nextBanned) {
+      activeConversationIdRef.current = null;
+      setOwnProfile(null);
+      setDirectoryUsers([]);
+      setConversations([]);
+      setActiveConversationId(null);
+      setActiveMessages([]);
+      setSelectedUser(null);
+      setGroupParticipants([]);
+      setParticipantReceipts([]);
+      setActiveGroupDetails(null);
+      setMobileRightOpen(false);
+      setOnlineUserIds(new Set());
       setStaffPanelOpen(false);
       setOwnProfileOpen(false);
       setProfileCardUser(null);
@@ -565,6 +602,33 @@ export default function App() {
     if (!session?.user?.id) return;
     void loadUserContext(session.user.id);
   }, [session?.user?.id, loadUserContext]);
+
+  // Lightweight ban listener kept active even while on BannedScreen so unbans recover immediately
+  useEffect(() => {
+    const client = supabase;
+    const userId = session?.user?.id;
+    if (!client || !userId) return;
+
+    const banChannel = client
+      .channel(`talko-ban-sync-${userId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'user_bans',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          void refreshModerationStatus();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void client.removeChannel(banChannel);
+    };
+  }, [refreshModerationStatus, session?.user?.id]);
 
   // Auto-refresh when timed ban or timed mute expires
   useEffect(() => {
@@ -594,7 +658,10 @@ export default function App() {
   useEffect(() => {
     const client = supabase;
     const userId = session?.user?.id;
-    if (!client || !userId) return;
+    const isBanned = Boolean(moderationStatus.activeBan);
+    if (!client || !userId || isBanned || moderationResolvedUserId !== userId) {
+      return;
+    }
 
     const isChatActivelyViewed = () =>
       document.visibilityState === 'visible' &&
@@ -603,13 +670,24 @@ export default function App() {
         mobileRightOpenRef.current);
 
     const handleVisibilityReadSync = () => {
-      const convId = activeConversationIdRef.current;
-      if (convId && isChatActivelyViewed()) {
-        void markConversationRead(convId, userId);
-        setConversations((prev) =>
-          prev.map((c) => (c.id === convId ? { ...c, unreadCount: 0 } : c))
-        );
-      }
+      void (async () => {
+        const convId = activeConversationIdRef.current;
+        if (convId && isChatActivelyViewed()) {
+          setConversations((prev) =>
+            prev.map((c) => (c.id === convId ? { ...c, unreadCount: 0 } : c))
+          );
+          await markConversationRead(convId, userId);
+        }
+        if (document.visibilityState === 'visible') {
+          void refreshModerationStatus();
+          void refreshConversations();
+          void fetchDirectoryProfiles(userId).then((dirRes) => {
+            if (currentUserIdRef.current === userId && !dirRes.error) {
+              setDirectoryUsers(dirRes.users);
+            }
+          });
+        }
+      })();
     };
 
     document.addEventListener('visibilitychange', handleVisibilityReadSync);
@@ -666,6 +744,39 @@ export default function App() {
                 return [...prev, incomingItem];
               });
 
+              const previewText =
+                hydratedRecord.message_type === 'image'
+                  ? hydratedRecord.body?.trim()
+                    ? `📷 ${hydratedRecord.body.trim()}`
+                    : '📷 Fotoğraf'
+                  : hydratedRecord.body;
+              const isActivelyViewing =
+                activeConversationIdRef.current ===
+                  hydratedRecord.conversation_id && isChatActivelyViewed();
+
+              setConversations((prev) => {
+                if (
+                  !prev.some((c) => c.id === hydratedRecord.conversation_id)
+                ) {
+                  return prev;
+                }
+                return sortChatsByLatest(
+                  prev.map((c) =>
+                    c.id === hydratedRecord.conversation_id
+                      ? {
+                          ...c,
+                          lastMessagePreview: previewText,
+                          lastMessageAt: formatChatListTime(
+                            hydratedRecord.created_at
+                          ),
+                          lastMessageAtIso: hydratedRecord.created_at,
+                          unreadCount: isActivelyViewing ? 0 : c.unreadCount,
+                        }
+                      : c
+                  )
+                );
+              });
+
               if (hydratedRecord.sender_id !== userId) {
                 setTypingUsersById((prev) => {
                   if (!(hydratedRecord.sender_id in prev)) return prev;
@@ -674,8 +785,8 @@ export default function App() {
                   return next;
                 });
 
-                if (isChatActivelyViewed()) {
-                  void markConversationRead(
+                if (isActivelyViewing) {
+                  await markConversationRead(
                     hydratedRecord.conversation_id,
                     userId
                   );
@@ -705,10 +816,41 @@ export default function App() {
               void loadConversationParticipants(
                 hydratedRecord.conversation_id
               );
-            } else if (hydratedRecord.sender_id !== userId) {
-              void markConversationsDelivered([
-                hydratedRecord.conversation_id,
-              ]);
+            } else {
+              const previewText =
+                hydratedRecord.message_type === 'image'
+                  ? hydratedRecord.body?.trim()
+                    ? `📷 ${hydratedRecord.body.trim()}`
+                    : '📷 Fotoğraf'
+                  : hydratedRecord.body;
+
+              setConversations((prev) => {
+                if (
+                  !prev.some((c) => c.id === hydratedRecord.conversation_id)
+                ) {
+                  return prev;
+                }
+                return sortChatsByLatest(
+                  prev.map((c) =>
+                    c.id === hydratedRecord.conversation_id
+                      ? {
+                          ...c,
+                          lastMessagePreview: previewText,
+                          lastMessageAt: formatChatListTime(
+                            hydratedRecord.created_at
+                          ),
+                          lastMessageAtIso: hydratedRecord.created_at,
+                        }
+                      : c
+                  )
+                );
+              });
+
+              if (hydratedRecord.sender_id !== userId) {
+                void markConversationsDelivered([
+                  hydratedRecord.conversation_id,
+                ]);
+              }
             }
 
             void refreshConversations();
@@ -887,6 +1029,13 @@ export default function App() {
             });
             void loadConversationParticipants(updatedConv.id);
           }
+          if (updatedConv && !updatedConv.is_group) {
+            void fetchDirectoryProfiles(userId).then((dirRes) => {
+              if (currentUserIdRef.current === userId && !dirRes.error) {
+                setDirectoryUsers(dirRes.users);
+              }
+            });
+          }
           void refreshConversations();
         }
       )
@@ -960,18 +1109,6 @@ export default function App() {
         {
           event: '*',
           schema: 'public',
-          table: 'user_bans',
-          filter: `user_id=eq.${userId}`,
-        },
-        () => {
-          void refreshModerationStatus();
-        }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
           table: 'user_mutes',
           filter: `user_id=eq.${userId}`,
         },
@@ -989,6 +1126,8 @@ export default function App() {
     exitRemovedOrLeftGroup,
     loadConversationHistory,
     loadConversationParticipants,
+    moderationResolvedUserId,
+    moderationStatus.activeBan,
     refreshConversations,
     refreshModerationStatus,
     session?.user?.id,
@@ -1126,9 +1265,30 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [session?.user?.id]);
 
+  const activeChat = useMemo(
+    () =>
+      activeConversationId
+        ? conversations.find((c) => c.id === activeConversationId) ?? null
+        : null,
+    [activeConversationId, conversations]
+  );
+
+  const targetIsBanned =
+    workspaceMode === 'chat' && Boolean(activeChat?.otherIsBanned);
+
+  useEffect(() => {
+    if (!targetIsBanned || !activeChat?.otherUserId) return;
+    setSelectedUser((prev) =>
+      prev && prev.id === activeChat.otherUserId ? null : prev
+    );
+    setProfileCardUser((prev) =>
+      prev && prev.id === activeChat.otherUserId ? null : prev
+    );
+  }, [activeChat?.otherUserId, targetIsBanned]);
+
   const typingTopic = useMemo(() => {
     const userId = session?.user?.id;
-    if (!userId || moderationStatus.activeBan) return null;
+    if (!userId || moderationStatus.activeBan || targetIsBanned) return null;
     return buildTypingChannelTopic({
       mode: workspaceMode,
       currentUserId: userId,
@@ -1140,6 +1300,7 @@ export default function App() {
     moderationStatus.activeBan,
     selectedUser?.id,
     session?.user?.id,
+    targetIsBanned,
     workspaceMode,
   ]);
 
@@ -1330,18 +1491,20 @@ export default function App() {
       const userId = session?.user?.id;
       if (!userId) return;
 
-      const userFromDirectory = chat.otherUserId
-        ? directoryUsers.find((u) => u.id === chat.otherUserId) ?? {
-            id: chat.otherUserId,
-            displayName: chat.displayName,
-            username: chat.username ?? '',
-            avatarUrl: chat.avatarUrl,
-            about: chat.otherAbout,
-            lastSeenAt: chat.otherLastSeenAt ?? null,
-            role: 'user' as const,
-            isVerified: chat.otherIsVerified ?? false,
-          }
-        : null;
+      const userFromDirectory = chat.otherIsBanned
+        ? null
+        : chat.otherUserId
+          ? directoryUsers.find((u) => u.id === chat.otherUserId) ?? {
+              id: chat.otherUserId,
+              displayName: chat.displayName,
+              username: chat.username ?? '',
+              avatarUrl: chat.avatarUrl,
+              about: chat.otherAbout,
+              lastSeenAt: chat.otherLastSeenAt ?? null,
+              role: 'user' as const,
+              isVerified: chat.otherIsVerified ?? false,
+            }
+          : null;
 
       setSelectedUser(userFromDirectory);
       workspaceModeRef.current = chat.isGroup ? 'group' : 'chat';
@@ -1498,10 +1661,23 @@ export default function App() {
       const recipientId = selectedUser?.id ?? null;
       const currentConvId = activeConversationIdRef.current;
 
+      if (moderationStatus.activeBan) {
+        setSendError('Hesabınız banlı olduğu için mesaj gönderemezsiniz.');
+        return false;
+      }
+
       if (moderationStatus.activeMute) {
         setSendError(
           'Hesabınız geçici olarak susturuldu. Mesaj gönderemezsiniz.'
         );
+        return false;
+      }
+
+      const currentChat = currentConvId
+        ? conversations.find((c) => c.id === currentConvId) ?? null
+        : null;
+      if (currentChat && !currentChat.isGroup && currentChat.otherIsBanned) {
+        setSendError('Bu hesap banlandığı için mesaj gönderemezsiniz.');
         return false;
       }
 
@@ -1540,6 +1716,20 @@ export default function App() {
       if (error || !message) {
         setActiveMessages((prev) => prev.filter((m) => m.id !== tempId));
         setSendError(error || 'Mesaj veritabanına kaydedilemedi.');
+        if (
+          error &&
+          /ban|susturul|42501|row-level security|mesaj gönderilemez/i.test(
+            error
+          )
+        ) {
+          void refreshModerationStatus();
+          void refreshConversations();
+          void fetchDirectoryProfiles(userId).then((dirRes) => {
+            if (currentUserIdRef.current === userId && !dirRes.error) {
+              setDirectoryUsers(dirRes.users);
+            }
+          });
+        }
         return false;
       }
 
@@ -1561,13 +1751,32 @@ export default function App() {
         return [...withoutTemp, persistedItem];
       });
 
+      setConversations((prev) =>
+        sortChatsByLatest(
+          prev.map((c) =>
+            c.id === message.conversation_id
+              ? {
+                  ...c,
+                  lastMessagePreview: persistedItem.body,
+                  lastMessageAt: formatChatListTime(message.created_at),
+                  lastMessageAtIso: message.created_at,
+                  unreadCount: 0,
+                }
+              : c
+          )
+        )
+      );
+
       void refreshConversations();
       return true;
     },
     [
+      conversations,
       loadConversationParticipants,
+      moderationStatus.activeBan,
       moderationStatus.activeMute,
       refreshConversations,
+      refreshModerationStatus,
       selectedUser?.id,
       session?.user?.id,
     ]
@@ -1579,10 +1788,23 @@ export default function App() {
       const recipientId = selectedUser?.id ?? null;
       const currentConvId = activeConversationIdRef.current;
 
+      if (moderationStatus.activeBan) {
+        setSendError('Hesabınız banlı olduğu için görsel gönderemezsiniz.');
+        return false;
+      }
+
       if (moderationStatus.activeMute) {
         setSendError(
           'Hesabınız geçici olarak susturuldu. Mesaj gönderemezsiniz.'
         );
+        return false;
+      }
+
+      const currentChat = currentConvId
+        ? conversations.find((c) => c.id === currentConvId) ?? null
+        : null;
+      if (currentChat && !currentChat.isGroup && currentChat.otherIsBanned) {
+        setSendError('Bu hesap banlandığı için mesaj gönderemezsiniz.');
         return false;
       }
 
@@ -1608,6 +1830,20 @@ export default function App() {
 
       if (error || !message) {
         setSendError(error || 'Görsel gönderilemedi.');
+        if (
+          error &&
+          /ban|susturul|42501|row-level security|mesaj gönderilemez/i.test(
+            error
+          )
+        ) {
+          void refreshModerationStatus();
+          void refreshConversations();
+          void fetchDirectoryProfiles(userId).then((dirRes) => {
+            if (currentUserIdRef.current === userId && !dirRes.error) {
+              setDirectoryUsers(dirRes.users);
+            }
+          });
+        }
         return false;
       }
 
@@ -1637,13 +1873,36 @@ export default function App() {
         return [...prev, persistedItem];
       });
 
+      const imagePreview = persistedItem.body?.trim()
+        ? `📷 ${persistedItem.body.trim()}`
+        : '📷 Fotoğraf';
+
+      setConversations((prev) =>
+        sortChatsByLatest(
+          prev.map((c) =>
+            c.id === message.conversation_id
+              ? {
+                  ...c,
+                  lastMessagePreview: imagePreview,
+                  lastMessageAt: formatChatListTime(message.created_at),
+                  lastMessageAtIso: message.created_at,
+                  unreadCount: 0,
+                }
+              : c
+          )
+        )
+      );
+
       void refreshConversations();
       return true;
     },
     [
+      conversations,
       loadConversationParticipants,
+      moderationStatus.activeBan,
       moderationStatus.activeMute,
       refreshConversations,
+      refreshModerationStatus,
       selectedUser?.id,
       session?.user?.id,
     ]
@@ -1658,6 +1917,9 @@ export default function App() {
       if (!userId) {
         return { ok: false, error: 'Oturum doğrulanamadı.' };
       }
+      if (moderationStatus.activeBan) {
+        return { ok: false, error: 'Hesabınız banlı olduğu için işlem yapamazsınız.' };
+      }
 
       const { message, error } = await editMessage({
         messageId,
@@ -1665,6 +1927,10 @@ export default function App() {
       });
 
       if (error || !message) {
+        if (error && /ban|42501|row-level security/i.test(error)) {
+          void refreshModerationStatus();
+          void refreshConversations();
+        }
         return {
           ok: false,
           error: error || 'Mesaj düzenlenemedi.',
@@ -1686,7 +1952,12 @@ export default function App() {
       void refreshConversations();
       return { ok: true, error: null };
     },
-    [refreshConversations, session?.user?.id]
+    [
+      moderationStatus.activeBan,
+      refreshConversations,
+      refreshModerationStatus,
+      session?.user?.id,
+    ]
   );
 
   const handleDeleteMessage = useCallback(
@@ -1697,6 +1968,9 @@ export default function App() {
       if (!userId) {
         return { ok: false, error: 'Oturum doğrulanamadı.' };
       }
+      if (moderationStatus.activeBan) {
+        return { ok: false, error: 'Hesabınız banlı olduğu için işlem yapamazsınız.' };
+      }
 
       const { message, error } = await deleteMessageForEveryone({
         messageId: msg.id,
@@ -1704,6 +1978,10 @@ export default function App() {
       });
 
       if (error || !message) {
+        if (error && /ban|42501|row-level security/i.test(error)) {
+          void refreshModerationStatus();
+          void refreshConversations();
+        }
         return {
           ok: false,
           error: error || 'Mesaj herkesten silinemedi.',
@@ -1718,7 +1996,12 @@ export default function App() {
       void refreshConversations();
       return { ok: true, error: null };
     },
-    [refreshConversations, session?.user?.id]
+    [
+      moderationStatus.activeBan,
+      refreshConversations,
+      refreshModerationStatus,
+      session?.user?.id,
+    ]
   );
 
   const handleCreateGroup = useCallback(
@@ -1730,9 +2013,15 @@ export default function App() {
       if (!userId) {
         return { ok: false, error: 'Oturum doğrulanamadı.' };
       }
+      if (moderationStatus.activeBan) {
+        return { ok: false, error: 'Hesabınız banlı olduğu için grup oluşturamazsınız.' };
+      }
 
       const res = await createGroupConversation(params);
       if (res.error || !res.conversationId) {
+        if (res.error && /ban|42501|row-level security/i.test(res.error)) {
+          void refreshModerationStatus();
+        }
         return {
           ok: false,
           error: res.error || 'Grup oluşturulamadı.',
@@ -1773,7 +2062,9 @@ export default function App() {
     [
       loadConversationParticipants,
       loadGroupDetails,
+      moderationStatus.activeBan,
       refreshConversations,
+      refreshModerationStatus,
       session?.user?.id,
     ]
   );
@@ -1783,12 +2074,15 @@ export default function App() {
       msg: ChatMessageItem,
       reason: string
     ): Promise<{ ok: boolean; error: string | null }> => {
+      if (moderationStatus.activeBan) {
+        return { ok: false, error: 'Hesabınız banlı olduğu için işlem yapamazsınız.' };
+      }
       return submitMessageReport({
         messageId: msg.id,
         reason,
       });
     },
-    []
+    [moderationStatus.activeBan]
   );
 
   const handleModerationMutated = useCallback(async () => {
@@ -1839,7 +2133,10 @@ export default function App() {
     return <AuthScreen theme={theme} onThemeChange={setTheme} />;
   }
 
-  if (moderationLoading && !ownProfile && !moderationStatus.activeBan) {
+  if (
+    !moderationStatus.activeBan &&
+    (moderationLoading || moderationResolvedUserId !== session.user.id)
+  ) {
     return (
       <div className="h-dvh w-full flex flex-col items-center justify-center gap-3 bg-slate-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100">
         <TalkoLogo size={44} showWordmark={false} />
@@ -1891,40 +2188,39 @@ export default function App() {
     );
   }
 
-  const activeChat = activeConversationId
-    ? conversations.find((c) => c.id === activeConversationId) ?? null
-    : null;
   const hasActiveTarget = Boolean(activeConversationId || selectedUser);
   const activeTargetUserId =
-    workspaceMode === 'chat'
+    workspaceMode === 'chat' && !targetIsBanned
       ? (selectedUser?.id ?? activeChat?.otherUserId ?? null)
       : null;
   const targetIsOnline = Boolean(
-    activeTargetUserId && onlineUserIds.has(activeTargetUserId)
+    !targetIsBanned && activeTargetUserId && onlineUserIds.has(activeTargetUserId)
   );
   const targetIsVerified =
-    workspaceMode === 'chat'
+    workspaceMode === 'chat' && !targetIsBanned
       ? Boolean(selectedUser?.isVerified ?? activeChat?.otherIsVerified)
       : false;
   const targetLastSeenAt =
-    workspaceMode === 'chat'
+    workspaceMode === 'chat' && !targetIsBanned
       ? (selectedUser?.lastSeenAt ?? activeChat?.otherLastSeenAt ?? null)
       : null;
   const dmStatusInfo =
-    workspaceMode === 'chat'
+    workspaceMode === 'chat' && !targetIsBanned
       ? formatLastSeenStatus({
           isOnline: targetIsOnline,
           lastSeenAt: targetLastSeenAt,
           now: nowTick,
         })
       : null;
-  const typingText = formatTypingIndicator({
-    mode: workspaceMode,
-    typingUsers: Object.entries(typingUsersById).map(([id, info]) => ({
-      id,
-      displayName: info.displayName,
-    })),
-  });
+  const typingText = targetIsBanned
+    ? null
+    : formatTypingIndicator({
+        mode: workspaceMode,
+        typingUsers: Object.entries(typingUsersById).map(([id, info]) => ({
+          id,
+          displayName: info.displayName,
+        })),
+      });
   const resolvedTargetTitle =
     workspaceMode === 'group'
       ? (activeGroupDetails && activeGroupDetails.id === activeConversationId
@@ -1936,7 +2232,9 @@ export default function App() {
       ? groupParticipants.length > 0
         ? `${groupParticipants.length} üye`
         : 'Grup sohbeti'
-      : dmStatusInfo?.label;
+      : targetIsBanned
+        ? 'Bu hesap banlandı'
+        : dmStatusInfo?.label;
   const resolvedTargetAvatarUrl =
     workspaceMode === 'chat'
       ? (selectedUser?.avatarUrl ?? activeChat?.avatarUrl ?? null)
@@ -2026,6 +2324,7 @@ export default function App() {
           targetAvatarUrl={resolvedTargetAvatarUrl}
           targetIsOnline={targetIsOnline}
           targetIsVerified={targetIsVerified}
+          targetIsBanned={targetIsBanned}
           verifiedBadgeUrl={verifiedBadgeUrl}
           activeMute={moderationStatus.activeMute}
           typingText={typingText}
@@ -2053,7 +2352,7 @@ export default function App() {
                   void loadGroupDetails(activeConversationId);
                   void loadConversationParticipants(activeConversationId);
                 }
-              : workspaceMode === 'chat' && selectedUser
+              : workspaceMode === 'chat' && selectedUser && !targetIsBanned
                 ? () => setProfileCardUser(selectedUser)
                 : undefined
           }
@@ -2129,6 +2428,23 @@ export default function App() {
         onClose={() => setProfileCardUser(null)}
         onOpenDirectChat={handleOpenDirectChatFromCard}
         onProfileRefreshed={handleProfileCardRefreshed}
+        onProfileUnavailable={(unavailableUserId) => {
+          setDirectoryUsers((prev) =>
+            prev.filter((u) => u.id !== unavailableUserId)
+          );
+          setSelectedUser((prev) =>
+            prev && prev.id === unavailableUserId ? null : prev
+          );
+          const uid = currentUserIdRef.current;
+          if (uid) {
+            void fetchDirectoryProfiles(uid).then((dirRes) => {
+              if (currentUserIdRef.current === uid && !dirRes.error) {
+                setDirectoryUsers(dirRes.users);
+              }
+            });
+          }
+          void refreshConversations();
+        }}
       />
 
       <OwnProfileModal

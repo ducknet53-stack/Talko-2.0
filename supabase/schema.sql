@@ -117,11 +117,14 @@ stable
 security definer
 set search_path = public
 as $$
-  select not exists (
-    select 1
-    from public.profiles
-    where username_lower = lower(trim(candidate))
-  );
+  select
+    nullif(trim(coalesce(candidate, '')), '') is not null
+    and trim(candidate) ~ '^[a-zA-Z0-9_.]{3,24}$'
+    and not exists (
+      select 1
+      from public.profiles
+      where username_lower = lower(trim(candidate))
+    );
 $$;
 
 revoke all on function public.is_username_available(text) from public;
@@ -770,6 +773,10 @@ begin
     raise exception 'Oturum doğrulanamadı.';
   end if;
 
+  if public.is_user_banned(v_user) then
+    raise exception 'Hesabınız banlandığı için bu işlemi yapamazsınız.';
+  end if;
+
   select is_group, created_by
   into v_is_group, v_created_by
   from public.conversations
@@ -928,6 +935,10 @@ begin
   v_user := auth.uid();
   if v_user is null then
     raise exception 'Oturum doğrulanamadı.';
+  end if;
+
+  if public.is_user_banned(v_user) then
+    return 0;
   end if;
 
   if coalesce(array_length(p_conversation_ids, 1), 0) = 0 then
@@ -1749,6 +1760,81 @@ $$;
 revoke all on function public.is_user_muted(uuid) from public;
 grant execute on function public.is_user_muted(uuid) to authenticated;
 
+create or replace function public.is_dm_recipient_banned(
+  check_conversation_id uuid,
+  sender_user_id uuid default auth.uid()
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    check_conversation_id is not null
+    and sender_user_id is not null
+    and exists (
+      select 1
+      from public.conversations c
+      join public.conversation_participants cp
+        on cp.conversation_id = c.id
+      where c.id = check_conversation_id
+        and c.is_group = false
+        and cp.user_id <> sender_user_id
+        and public.is_user_banned(cp.user_id)
+    );
+$$;
+
+revoke all on function public.is_dm_recipient_banned(uuid, uuid) from public;
+grant execute on function public.is_dm_recipient_banned(uuid, uuid) to authenticated;
+
+create or replace function public.list_directory_profiles()
+returns table (
+  id uuid,
+  username text,
+  display_name text,
+  about text,
+  avatar_url text,
+  role text,
+  is_verified boolean,
+  last_seen_at timestamptz,
+  created_at timestamptz
+)
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_user uuid;
+begin
+  v_user := auth.uid();
+  if v_user is null or public.is_user_banned(v_user) then
+    return;
+  end if;
+
+  return query
+  select
+    p.id,
+    p.username,
+    p.display_name,
+    p.about,
+    p.avatar_url,
+    p.role,
+    p.is_verified,
+    p.last_seen_at,
+    p.created_at
+  from public.profiles p
+  where p.id <> v_user
+    and not public.is_user_banned(p.id)
+  order by p.display_name asc
+  limit 100;
+end;
+$$;
+
+revoke all on function public.list_directory_profiles() from public;
+grant execute on function public.list_directory_profiles() to authenticated;
+
 -- =====================================================================
 -- 4. MEVCUT MESAJLAŞMA VE SOHBET FONKSİYONLARINA BAN/MUTE KORUMASI EKLE
 -- =====================================================================
@@ -1875,6 +1961,10 @@ begin
     raise exception 'Hesabınız susturulduğu için mesaj gönderemezsiniz.';
   end if;
 
+  if p_recipient_id is not null and public.is_user_banned(p_recipient_id) then
+    raise exception 'Bu kullanıcı banlandığı için mesaj gönderilemez.';
+  end if;
+
   v_clean_type := coalesce(nullif(trim(p_message_type), ''), 'text');
   if v_clean_type not in ('text', 'image') then
     raise exception 'Geçersiz mesaj türü.';
@@ -1897,6 +1987,10 @@ begin
   end if;
 
   v_conv_id := public.get_or_create_direct_conversation(p_recipient_id);
+
+  if public.is_dm_recipient_banned(v_conv_id, v_sender) then
+    raise exception 'Bu kullanıcı banlandığı için mesaj gönderilemez.';
+  end if;
 
   insert into public.messages (
     conversation_id,
@@ -2255,6 +2349,10 @@ begin
     raise exception 'Mesaj bulunamadı veya bu sohbete erişim yetkiniz yok.';
   end if;
 
+  if public.is_dm_recipient_banned(v_msg.conversation_id, v_user) then
+    raise exception 'Karşı taraf banlandığı için bu sohbette mesaj düzenlenemez.';
+  end if;
+
   if v_msg.sender_id <> v_user then
     raise exception 'Yalnızca kendi gönderdiğiniz mesajları düzenleyebilirsiniz.';
   end if;
@@ -2349,6 +2447,10 @@ begin
     raise exception 'Mesaj bulunamadı veya bu sohbete erişim yetkiniz yok.';
   end if;
 
+  if public.is_dm_recipient_banned(v_msg.conversation_id, v_user) then
+    raise exception 'Karşı taraf banlandığı için bu sohbette mesaj işlemi yapılamaz.';
+  end if;
+
   if v_msg.sender_id <> v_user then
     raise exception 'Yalnızca kendi gönderdiğiniz mesajları herkesten silebilirsiniz.';
   end if;
@@ -2388,7 +2490,7 @@ begin
 end;
 $$;
 
--- list_my_conversations: other_is_verified eklendi + banlı kullanıcı için boş döner
+-- list_my_conversations: other_is_verified ve other_is_banned eklendi + banlı kullanıcı için boş döner
 drop function if exists public.list_my_conversations();
 create or replace function public.list_my_conversations()
 returns table (
@@ -2403,6 +2505,7 @@ returns table (
   other_about text,
   other_last_seen_at timestamptz,
   other_is_verified boolean,
+  other_is_banned boolean,
   last_message_text text,
   last_message_at timestamptz,
   last_message_sender_id uuid,
@@ -2425,6 +2528,7 @@ as $$
     other_profile.about as other_about,
     other_profile.last_seen_at as other_last_seen_at,
     coalesce(other_profile.is_verified, false) as other_is_verified,
+    coalesce(other_profile.is_banned, false) as other_is_banned,
     c.last_message_text,
     c.last_message_at,
     c.last_message_sender_id,
@@ -2440,15 +2544,22 @@ as $$
     on c.id = my_cp.conversation_id
   left join lateral (
     select
-      p.id,
+      cp2.user_id as id,
+      public.is_user_banned(cp2.user_id) as is_banned,
       p.display_name,
       p.username,
       p.avatar_url,
       p.about,
-      p.last_seen_at,
-      p.is_verified
+      case
+        when public.is_user_banned(cp2.user_id) then null
+        else p.last_seen_at
+      end as last_seen_at,
+      case
+        when public.is_user_banned(cp2.user_id) then false
+        else coalesce(p.is_verified, false)
+      end as is_verified
     from public.conversation_participants cp2
-    join public.profiles p
+    left join public.profiles p
       on p.id = cp2.user_id
     where cp2.conversation_id = c.id
       and cp2.user_id <> auth.uid()
@@ -2458,7 +2569,10 @@ as $$
   where my_cp.user_id = auth.uid()
     and not public.is_user_banned(auth.uid())
     and (c.last_message_at is not null or c.is_group = true)
-  order by coalesce(c.last_message_at, c.created_at) desc;
+  order by
+    coalesce(c.last_message_at, c.created_at) desc,
+    c.updated_at desc,
+    c.id desc;
 $$;
 
 revoke all on function public.list_my_conversations() from public;
@@ -2836,6 +2950,16 @@ begin
   )
   returning * into v_ban;
 
+  update public.conversations c
+  set updated_at = now()
+  where c.is_group = false
+    and exists (
+      select 1
+      from public.conversation_participants cp
+      where cp.conversation_id = c.id
+        and cp.user_id = p_user_id
+    );
+
   insert into public.audit_logs (
     event_type,
     actor_id,
@@ -2891,6 +3015,20 @@ begin
   if v_count = 0 then
     raise exception 'Kullanıcı için aktif bir ban kaydı bulunamadı.';
   end if;
+
+  update public.profiles
+  set updated_at = now()
+  where id = p_user_id;
+
+  update public.conversations c
+  set updated_at = now()
+  where c.is_group = false
+    and exists (
+      select 1
+      from public.conversation_participants cp
+      where cp.conversation_id = c.id
+        and cp.user_id = p_user_id
+    );
 
   insert into public.audit_logs (
     event_type,
@@ -4020,6 +4158,7 @@ with check (
   and not public.is_user_banned(auth.uid())
   and not public.is_user_muted(auth.uid())
   and public.is_conversation_member(conversation_id)
+  and not public.is_dm_recipient_banned(conversation_id, auth.uid())
   and edited_at is null
   and deleted_at is null
   and deleted_by is null
@@ -4234,6 +4373,7 @@ with check (
   and (storage.foldername(name))[1] ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
   and (storage.foldername(name))[2] = auth.uid()::text
   and public.is_conversation_member(((storage.foldername(name))[1])::uuid)
+  and not public.is_dm_recipient_banned(((storage.foldername(name))[1])::uuid, auth.uid())
 );
 
 drop policy if exists "Talko chat media owner delete" on storage.objects;

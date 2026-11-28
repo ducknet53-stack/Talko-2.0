@@ -30,10 +30,10 @@ export const BannedScreen: React.FC<BannedScreenProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
-  const durationLabel = formatModerationDuration(
-    ban.durationMinutes,
-    ban.isPermanent
-  );
+  const isPermanentBan = ban.isPermanent || !ban.expiresAt;
+  const durationLabel = isPermanentBan
+    ? 'Kalıcı ban'
+    : formatModerationDuration(ban.durationMinutes, false);
 
   const handleRefresh = async () => {
     if (refreshing || signingOut) return;
@@ -65,10 +65,10 @@ export const BannedScreen: React.FC<BannedScreenProps> = ({
             </div>
             <div className="min-w-0">
               <h1 className="font-display text-lg font-bold text-gray-900 dark:text-white">
-                Hesabınız Askıya Alındı
+                Hesabın Banlandı
               </h1>
               <p className="text-xs text-red-700 dark:text-red-300 truncate">
-                Talko erişiminiz yönetici tarafından kısıtlandı
+                Talko erişimin yönetici tarafından kısıtlandı
               </p>
             </div>
           </div>
@@ -119,22 +119,29 @@ export const BannedScreen: React.FC<BannedScreenProps> = ({
               </div>
             </div>
 
-            {!ban.isPermanent && ban.expiresAt && (
-              <div className="pt-2 border-t border-gray-200/70 dark:border-gray-700/60 flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
-                <CalendarClock className="w-4 h-4 text-[#0066FF] dark:text-blue-400 shrink-0" />
+            <div className="pt-2 border-t border-gray-200/70 dark:border-gray-700/60 flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+              <CalendarClock className="w-4 h-4 text-[#0066FF] dark:text-blue-400 shrink-0" />
+              {isPermanentBan ? (
+                <span>
+                  Bitiş tarihi:{' '}
+                  <strong className="font-semibold text-red-600 dark:text-red-400">
+                    Kalıcı ban
+                  </strong>
+                </span>
+              ) : (
                 <span>
                   Bitiş tarihi:{' '}
                   <strong className="font-semibold text-gray-900 dark:text-white">
                     {formatModerationDateTime(ban.expiresAt)}
                   </strong>
                 </span>
-              </div>
-            )}
+              )}
+            </div>
           </div>
 
           <p className="text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-            Ban süreniz dolduğunda veya yöneticiniz tarafından ban kaldırıldığında
-            “Durumu Yenile” butonuna basarak Talko’ya yeniden erişebilirsiniz.
+            Ban süren dolduğunda veya yönetici tarafından banın kaldırıldığında
+            “Durumu Yenile” butonuna basarak Talko’ya yeniden erişebilirsin.
           </p>
 
           <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
