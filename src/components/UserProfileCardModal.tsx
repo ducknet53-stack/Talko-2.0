@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Loader2,
@@ -51,6 +51,11 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [nowTick, setNowTick] = useState(() => new Date());
+  const onProfileRefreshedRef = useRef(onProfileRefreshed);
+  const onProfileUnavailableRef = useRef(onProfileUnavailable);
+
+  onProfileRefreshedRef.current = onProfileRefreshed;
+  onProfileUnavailableRef.current = onProfileUnavailable;
 
   useEffect(() => {
     setLiveUser(user);
@@ -68,33 +73,47 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
   }, [open, isOnline]);
 
   useEffect(() => {
-    if (!open || !user?.id) return;
+    if (!open || !user?.id) {
+      setLoading(false);
+      return;
+    }
 
     let active = true;
+    const targetUserId = user.id;
     setLoading(true);
     setFetchError(null);
     setUnavailable(false);
 
-    void fetchProfileById(user.id).then((res) => {
-      if (!active) return;
-      setLoading(false);
-      if (res.user) {
-        setLiveUser(res.user);
-        setUnavailable(false);
-        onProfileRefreshed?.(res.user);
-      } else if (res.error) {
-        setFetchError(res.error);
-        if (res.error === 'Kullanıcı profili bulunamadı.') {
-          setUnavailable(true);
-          onProfileUnavailable?.(user.id);
+    void (async () => {
+      try {
+        const res = await fetchProfileById(targetUserId);
+        if (!active) return;
+
+        if (res.user) {
+          setLiveUser(res.user);
+          setUnavailable(false);
+          onProfileRefreshedRef.current?.(res.user);
+        } else if (res.error) {
+          setFetchError(res.error);
+          if (res.error === 'Kullanıcı profili bulunamadı.') {
+            setUnavailable(true);
+            onProfileUnavailableRef.current?.(targetUserId);
+          }
+        }
+      } catch {
+        if (!active) return;
+        setFetchError('Profil bilgileri yüklenirken bağlantı hatası oluştu.');
+      } finally {
+        if (active) {
+          setLoading(false);
         }
       }
-    });
+    })();
 
     return () => {
       active = false;
     };
-  }, [open, user?.id, onProfileRefreshed, onProfileUnavailable]);
+  }, [open, user?.id]);
 
   useEffect(() => {
     if (!open) return;
