@@ -21,6 +21,7 @@ import {
   MessageSquarePlus,
   MoreVertical,
   Pencil,
+  RotateCcw,
   SendHorizontal,
   Smile,
   Trash2,
@@ -95,6 +96,8 @@ interface ChatWorkspaceProps {
   typingText?: string | null;
   typingUsers?: TypingUserInfo[];
   messages: ChatMessageItem[];
+  hasMoreMessages?: boolean;
+  loadingOlderMessages?: boolean;
   messagesLoading?: boolean;
   messagesError?: string | null;
   sendError?: string | null;
@@ -105,6 +108,9 @@ interface ChatWorkspaceProps {
   onlineUserIds?: Set<string>;
   onSendMessage: (text: string) => Promise<boolean>;
   onSendImage?: (file: File, caption: string) => Promise<boolean>;
+  onLoadOlderMessages?: () => Promise<void> | void;
+  onRetryFailedMessage?: (msg: ChatMessageItem) => Promise<boolean> | void;
+  onDismissFailedMessage?: (messageId: string) => void;
   onEditMessage?: (
     messageId: string,
     newBody: string
@@ -204,6 +210,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   typingText = null,
   typingUsers = [],
   messages,
+  hasMoreMessages = false,
+  loadingOlderMessages = false,
   messagesLoading = false,
   messagesError = null,
   sendError = null,
@@ -214,6 +222,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onlineUserIds,
   onSendMessage,
   onSendImage,
+  onLoadOlderMessages,
+  onRetryFailedMessage,
+  onDismissFailedMessage,
   onEditMessage,
   onDeleteMessage,
   onReportMessage,
@@ -276,6 +287,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const suppressNextClickUntilRef = useRef<number>(0);
   const lastTouchActivityAtRef = useRef<number>(0);
   const copiedTimerRef = useRef<number | null>(null);
+  const prevTargetKeyRef = useRef<string | null>(targetKey);
+  const prevLastMessageIdRef = useRef<string | null>(null);
+  const pendingPrependAdjustRef = useRef<{
+    prevScrollHeight: number;
+    prevScrollTop: number;
+  } | null>(null);
 
   useEffect(() => {
     editingMessageRef.current = editingMessage;
@@ -603,11 +620,53 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const groupTypingLabel =
     mode === 'group' ? formatTypingBubbleLabel(visibleTypingUsers) : null;
 
-  useEffect(() => {
-    if (messages.length > 0) {
-      scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  useLayoutEffect(() => {
+    const viewport = scrollViewportRef.current;
+    const normalizedTargetKey = targetKey ?? null;
+    const targetChanged = prevTargetKeyRef.current !== normalizedTargetKey;
+    const lastMsg = messages.length > 0 ? messages[messages.length - 1] : null;
+    const lastMsgId = lastMsg?.id ?? null;
+    const prevLastMsgId = prevLastMessageIdRef.current;
+    const lastMsgChanged = prevLastMsgId !== lastMsgId;
+
+    if (targetChanged) {
+      pendingPrependAdjustRef.current = null;
     }
-  }, [messages.length]);
+
+    if (pendingPrependAdjustRef.current && viewport) {
+      const { prevScrollHeight, prevScrollTop } = pendingPrependAdjustRef.current;
+      pendingPrependAdjustRef.current = null;
+      const heightDiff = viewport.scrollHeight - prevScrollHeight;
+      if (heightDiff > 0) {
+        viewport.scrollTop = Math.max(0, prevScrollTop + heightDiff);
+      }
+      prevTargetKeyRef.current = normalizedTargetKey;
+      prevLastMessageIdRef.current = lastMsgId;
+      return;
+    }
+
+    if (messages.length > 0 && !messagesLoading) {
+      const isOutgoingLast = lastMsg?.direction === 'outgoing';
+      const distanceFromBottom = viewport
+        ? viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight
+        : 0;
+
+      if (targetChanged || prevLastMsgId === null) {
+        scrollEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+      } else if (
+        lastMsgChanged &&
+        (isOutgoingLast || distanceFromBottom < 220)
+      ) {
+        scrollEndRef.current?.scrollIntoView({
+          behavior: 'smooth',
+          block: 'end',
+        });
+      }
+    }
+
+    prevTargetKeyRef.current = normalizedTargetKey;
+    prevLastMessageIdRef.current = lastMsgId;
+  }, [messages, messagesLoading, targetKey]);
 
   useEffect(() => {
     if (!typingBubbleSignature) return;
@@ -878,7 +937,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       });
 
       const ok = await onSendMessage(trimmed);
-      if (!ok) {
+      if (!ok && !onRetryFailedMessage) {
         setDraft(trimmed);
       }
     },
@@ -891,6 +950,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       isComposerBlocked,
       onSendImage,
       onSendMessage,
+      onRetryFailedMessage,
       pendingImage,
       savingEdit,
       sending,
@@ -1268,6 +1328,35 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </div>
           ) : (
             <>
+              {hasMoreMessages && onLoadOlderMessages && messages.length > 0 && (
+                <div className="flex justify-center pb-1">
+                  <button
+                    type="button"
+                    disabled={loadingOlderMessages}
+                    onClick={() => {
+                      const viewport = scrollViewportRef.current;
+                      if (viewport) {
+                        pendingPrependAdjustRef.current = {
+                          prevScrollHeight: viewport.scrollHeight,
+                          prevScrollTop: viewport.scrollTop,
+                        };
+                      }
+                      void onLoadOlderMessages();
+                    }}
+                    className="min-h-[34px] px-3.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700/70 text-xs font-medium text-[#0066FF] dark:text-blue-400 inline-flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {loadingOlderMessages && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    <span>
+                      {loadingOlderMessages
+                        ? 'Eski mesajlar yükleniyor...'
+                        : 'Daha eski mesajları yükle'}
+                    </span>
+                  </button>
+                </div>
+              )}
+
               {messages.length === 0 ? (
                 <div className="flex-1 flex items-center justify-center py-8">
                   <p className="text-sm text-gray-400 dark:text-gray-500 text-center max-w-xs">
@@ -1284,6 +1373,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   groupSender,
                   canOpenMenu: canOpenMessageMenu,
                 } = getMessagePermissions(msg);
+                const isFailed =
+                  isOutgoing && !isDeleted && msg.status === 'failed';
+                const isSendingPending =
+                  isOutgoing &&
+                  !isDeleted &&
+                  !isFailed &&
+                  (msg.status === 'sending' || msg.id.startsWith('temp-'));
                 const isEdited = Boolean(msg.editedAt) && !isDeleted;
                 const isImageMessage =
                   !isDeleted &&
@@ -1373,254 +1469,288 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     {isOutgoing && hoverMenuButton}
 
                     <div
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (!canOpenMessageMenu) return;
-
-                        const now = Date.now();
-                        const isTouchContext =
-                          touchOriginRef.current?.messageId === msg.id ||
-                          now - lastTouchActivityAtRef.current < 700;
-
-                        if (isTouchContext) {
-                          if (messageMenuState?.messageId !== msg.id) {
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            suppressNextClickUntilRef.current = now + 450;
-                            openMessageMenu(
-                              msg.id,
-                              e.clientX || rect.left + rect.width / 2,
-                              e.clientY || rect.top + rect.height / 2,
-                              'longpress'
-                            );
-                          }
-                          return;
-                        }
-
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        openMessageMenu(
-                          msg.id,
-                          e.clientX || rect.left + rect.width / 2,
-                          e.clientY || rect.top + rect.height / 2,
-                          'context'
-                        );
-                      }}
-                      onTouchStart={(e) => {
-                        if (!canOpenMessageMenu || e.touches.length !== 1) {
-                          cancelLongPress();
-                          return;
-                        }
-                        const touch = e.touches[0];
-                        const startX = touch.clientX;
-                        const startY = touch.clientY;
-                        lastTouchActivityAtRef.current = Date.now();
-                        cancelLongPress();
-                        touchOriginRef.current = {
-                          x: startX,
-                          y: startY,
-                          messageId: msg.id,
-                        };
-                        longPressTimerRef.current = window.setTimeout(() => {
-                          longPressTimerRef.current = null;
-                          touchOriginRef.current = null;
-                          lastTouchActivityAtRef.current = Date.now();
-                          suppressNextClickUntilRef.current = Date.now() + 450;
-                          openMessageMenu(msg.id, startX, startY, 'longpress');
-                        }, 450);
-                      }}
-                      onTouchMove={(e) => {
-                        lastTouchActivityAtRef.current = Date.now();
-                        if (!touchOriginRef.current || e.touches.length !== 1) {
-                          cancelLongPress();
-                          return;
-                        }
-                        const touch = e.touches[0];
-                        const dx = touch.clientX - touchOriginRef.current.x;
-                        const dy = touch.clientY - touchOriginRef.current.y;
-                        if (Math.hypot(dx, dy) > 10) {
-                          cancelLongPress();
-                        }
-                      }}
-                      onTouchEnd={() => {
-                        lastTouchActivityAtRef.current = Date.now();
-                        cancelLongPress();
-                      }}
-                      onTouchCancel={() => {
-                        lastTouchActivityAtRef.current = Date.now();
-                        cancelLongPress();
-                      }}
-                      onClickCapture={(e) => {
-                        if (Date.now() < suppressNextClickUntilRef.current) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                        }
-                      }}
-                      className={`talko-message-surface max-w-[78%] md:max-w-[65%] min-w-0 rounded-2xl shadow-sm transition-transform ${
-                        isMenuOpen ? 'scale-[0.985]' : ''
-                      } ${isImageMessage ? 'p-1.5' : 'px-4 py-2.5'} ${
-                        isDeleted
-                          ? isOutgoing
-                            ? 'rounded-br-sm bg-blue-500/75 dark:bg-blue-900/50 text-blue-50/95 border border-blue-400/40 dark:border-blue-700/60'
-                            : 'rounded-bl-sm bg-white/80 dark:bg-gray-800/80 text-gray-500 dark:text-gray-400 border border-dashed border-gray-300 dark:border-gray-700'
-                          : isOutgoing
-                            ? 'rounded-br-sm bg-[#0066FF] text-white'
-                            : 'rounded-bl-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border border-gray-200/80 dark:border-gray-700'
+                      className={`flex flex-col max-w-[78%] md:max-w-[65%] min-w-0 ${
+                        isOutgoing ? 'items-end' : 'items-start'
                       }`}
                     >
-                      {showGroupSenderHeader && (
-                        <div
-                          className={`flex items-center gap-1 text-[11px] font-semibold text-[#0066FF] dark:text-blue-400 mb-0.5 min-w-0 ${
-                            isImageMessage ? 'px-1.5 pt-0.5' : ''
-                          }`}
-                        >
-                          <span className="truncate">{senderLabel}</span>
-                          <VerifiedBadge
-                            isVerified={groupSender?.isVerified}
-                            badgeUrl={verifiedBadgeUrl}
-                            size="xs"
-                          />
-                        </div>
-                      )}
-
-                      {isDeleted ? (
-                        <div className="flex items-center gap-1.5 text-[14px] italic leading-relaxed">
-                          <Ban className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                          <span>Bu mesaj silindi</span>
-                        </div>
-                      ) : (
-                        <>
-                          {isImageMessage && (
-                            <ChatImageBubbleContent
-                              msg={msg}
-                              isOutgoing={isOutgoing}
-                              onOpenLightbox={setLightboxImage}
-                            />
-                          )}
-
-                          {hasCaption && (
-                            <p
-                              dir="auto"
-                              className={`text-[15px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
-                                isImageMessage ? 'px-2 pt-2' : ''
-                              }`}
-                            >
-                              {msg.body}
-                            </p>
-                          )}
-                        </>
-                      )}
-
                       <div
-                        className={`mt-1 flex items-center justify-end gap-1.5 text-[10px] tabular-nums select-none ${
-                          isImageMessage ? 'px-1.5 pb-0.5' : ''
-                        } ${
-                          isOutgoing
-                            ? 'text-blue-100'
-                            : 'text-gray-400 dark:text-gray-400'
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (!canOpenMessageMenu) return;
+
+                          const now = Date.now();
+                          const isTouchContext =
+                            touchOriginRef.current?.messageId === msg.id ||
+                            now - lastTouchActivityAtRef.current < 700;
+
+                          if (isTouchContext) {
+                            if (messageMenuState?.messageId !== msg.id) {
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              suppressNextClickUntilRef.current = now + 450;
+                              openMessageMenu(
+                                msg.id,
+                                e.clientX || rect.left + rect.width / 2,
+                                e.clientY || rect.top + rect.height / 2,
+                                'longpress'
+                              );
+                            }
+                            return;
+                          }
+
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          openMessageMenu(
+                            msg.id,
+                            e.clientX || rect.left + rect.width / 2,
+                            e.clientY || rect.top + rect.height / 2,
+                            'context'
+                          );
+                        }}
+                        onTouchStart={(e) => {
+                          if (!canOpenMessageMenu || e.touches.length !== 1) {
+                            cancelLongPress();
+                            return;
+                          }
+                          const touch = e.touches[0];
+                          const startX = touch.clientX;
+                          const startY = touch.clientY;
+                          lastTouchActivityAtRef.current = Date.now();
+                          cancelLongPress();
+                          touchOriginRef.current = {
+                            x: startX,
+                            y: startY,
+                            messageId: msg.id,
+                          };
+                          longPressTimerRef.current = window.setTimeout(() => {
+                            longPressTimerRef.current = null;
+                            touchOriginRef.current = null;
+                            lastTouchActivityAtRef.current = Date.now();
+                            suppressNextClickUntilRef.current = Date.now() + 450;
+                            openMessageMenu(msg.id, startX, startY, 'longpress');
+                          }, 450);
+                        }}
+                        onTouchMove={(e) => {
+                          lastTouchActivityAtRef.current = Date.now();
+                          if (!touchOriginRef.current || e.touches.length !== 1) {
+                            cancelLongPress();
+                            return;
+                          }
+                          const touch = e.touches[0];
+                          const dx = touch.clientX - touchOriginRef.current.x;
+                          const dy = touch.clientY - touchOriginRef.current.y;
+                          if (Math.hypot(dx, dy) > 10) {
+                            cancelLongPress();
+                          }
+                        }}
+                        onTouchEnd={() => {
+                          lastTouchActivityAtRef.current = Date.now();
+                          cancelLongPress();
+                        }}
+                        onTouchCancel={() => {
+                          lastTouchActivityAtRef.current = Date.now();
+                          cancelLongPress();
+                        }}
+                        onClickCapture={(e) => {
+                          if (Date.now() < suppressNextClickUntilRef.current) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }
+                        }}
+                        className={`talko-message-surface max-w-full min-w-0 rounded-2xl shadow-sm transition-transform ${
+                          isMenuOpen ? 'scale-[0.985]' : ''
+                        } ${isImageMessage ? 'p-1.5' : 'px-4 py-2.5'} ${
+                          isDeleted
+                            ? isOutgoing
+                              ? 'rounded-br-sm bg-blue-500/75 dark:bg-blue-900/50 text-blue-50/95 border border-blue-400/40 dark:border-blue-700/60'
+                              : 'rounded-bl-sm bg-white/80 dark:bg-gray-800/80 text-gray-500 dark:text-gray-400 border border-dashed border-gray-300 dark:border-gray-700'
+                            : isFailed
+                              ? 'rounded-br-sm bg-red-600 dark:bg-red-700 text-white border border-red-400/50 dark:border-red-500/50'
+                              : isOutgoing
+                                ? 'rounded-br-sm bg-[#0066FF] text-white'
+                                : 'rounded-bl-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border border-gray-200/80 dark:border-gray-700'
                         }`}
                       >
-                        {isEdited && (
-                          <span className="italic opacity-85">Düzenlendi</span>
+                        {showGroupSenderHeader && (
+                          <div
+                            className={`flex items-center gap-1 text-[11px] font-semibold text-[#0066FF] dark:text-blue-400 mb-0.5 min-w-0 ${
+                              isImageMessage ? 'px-1.5 pt-0.5' : ''
+                            }`}
+                          >
+                            <span className="truncate">{senderLabel}</span>
+                            <VerifiedBadge
+                              isVerified={groupSender?.isVerified}
+                              badgeUrl={verifiedBadgeUrl}
+                              size="xs"
+                            />
+                          </div>
                         )}
-                        <span>{msg.timestamp}</span>
-                        {isOutgoing &&
-                          !isDeleted &&
-                          (msg.status === 'sending' ||
-                            msg.id.startsWith('temp-')) && (
+
+                        {isDeleted ? (
+                          <div className="flex items-center gap-1.5 text-[14px] italic leading-relaxed">
+                            <Ban className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                            <span>Bu mesaj silindi</span>
+                          </div>
+                        ) : (
+                          <>
+                            {isImageMessage && (
+                              <ChatImageBubbleContent
+                                msg={msg}
+                                isOutgoing={isOutgoing}
+                                onOpenLightbox={setLightboxImage}
+                              />
+                            )}
+
+                            {hasCaption && (
+                              <p
+                                dir="auto"
+                                className={`text-[15px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+                                  isImageMessage ? 'px-2 pt-2' : ''
+                                }`}
+                              >
+                                {msg.body}
+                              </p>
+                            )}
+                          </>
+                        )}
+
+                        <div
+                          className={`mt-1 flex items-center justify-end gap-1.5 text-[10px] tabular-nums select-none ${
+                            isImageMessage ? 'px-1.5 pb-0.5' : ''
+                          } ${
+                            isFailed
+                              ? 'text-red-100'
+                              : isOutgoing
+                                ? 'text-blue-100'
+                                : 'text-gray-400 dark:text-gray-400'
+                          }`}
+                        >
+                          {isEdited && (
+                            <span className="italic opacity-85">Düzenlendi</span>
+                          )}
+                          <span>{msg.timestamp}</span>
+                          {isSendingPending && (
                             <Clock
                               className="w-3 h-3 shrink-0 opacity-85"
                               aria-label="Gönderiliyor"
                             />
                           )}
-                        {isOutgoing && !isDeleted && msg.status === 'failed' && (
-                          <AlertCircle
-                            className="w-3 h-3 shrink-0 text-red-200"
-                            aria-label="Gönderilemedi"
-                          />
-                        )}
-                        {isOutgoing &&
-                          !isDeleted &&
-                          msg.status !== 'sending' &&
-                          msg.status !== 'failed' &&
-                          !msg.id.startsWith('temp-') &&
-                          (() => {
-                            const msgMs = msg.createdAt
-                              ? new Date(msg.createdAt).getTime()
-                              : Number.NaN;
-                            const hasValidTime = !Number.isNaN(msgMs);
+                          {isFailed && (
+                            <AlertCircle
+                              className="w-3 h-3 shrink-0 text-red-100"
+                              aria-label="Gönderilemedi"
+                            />
+                          )}
+                          {isOutgoing &&
+                            !isDeleted &&
+                            !isSendingPending &&
+                            !isFailed &&
+                            (() => {
+                              const msgMs = msg.createdAt
+                                ? new Date(msg.createdAt).getTime()
+                                : Number.NaN;
+                              const hasValidTime = !Number.isNaN(msgMs);
 
-                            const readCount = hasValidTime
-                              ? otherParticipantReceipts.filter((r) => {
-                                  if (!r.lastReadAt) return false;
-                                  const ms = new Date(r.lastReadAt).getTime();
-                                  return !Number.isNaN(ms) && ms >= msgMs;
-                                }).length
-                              : 0;
+                              const readCount = hasValidTime
+                                ? otherParticipantReceipts.filter((r) => {
+                                    if (!r.lastReadAt) return false;
+                                    const ms = new Date(r.lastReadAt).getTime();
+                                    return !Number.isNaN(ms) && ms >= msgMs;
+                                  }).length
+                                : 0;
 
-                            const deliveredCount = hasValidTime
-                              ? otherParticipantReceipts.filter((r) => {
-                                  if (!r.lastDeliveredAt) return false;
-                                  const ms = new Date(
-                                    r.lastDeliveredAt
-                                  ).getTime();
-                                  return !Number.isNaN(ms) && ms >= msgMs;
-                                }).length
-                              : 0;
+                              const deliveredCount = hasValidTime
+                                ? otherParticipantReceipts.filter((r) => {
+                                    if (!r.lastDeliveredAt) return false;
+                                    const ms = new Date(
+                                      r.lastDeliveredAt
+                                    ).getTime();
+                                    return !Number.isNaN(ms) && ms >= msgMs;
+                                  }).length
+                                : 0;
 
-                            if (readCount > 0) {
-                              if (mode === 'group') {
+                              if (readCount > 0) {
+                                if (mode === 'group') {
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setReadersModalMessageId(msg.id)
+                                      }
+                                      aria-label={`${readCount} kişi okudu, listeyi aç`}
+                                      title={`${readCount} kişi okudu`}
+                                      className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 bg-white/95 dark:bg-gray-900/95 text-[#0066FF] dark:text-blue-400 shadow-2xs hover:bg-white dark:hover:bg-gray-900 transition-colors cursor-pointer"
+                                    >
+                                      <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="text-[10px] font-semibold leading-none">
+                                        {readCount}
+                                      </span>
+                                    </button>
+                                  );
+                                }
+
                                 return (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setReadersModalMessageId(msg.id)
-                                    }
-                                    aria-label={`${readCount} kişi okudu, listeyi aç`}
-                                    title={`${readCount} kişi okudu`}
-                                    className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 bg-white/95 dark:bg-gray-900/95 text-[#0066FF] dark:text-blue-400 shadow-2xs hover:bg-white dark:hover:bg-gray-900 transition-colors cursor-pointer"
+                                  <span
+                                    aria-label="Okundu"
+                                    title="Okundu"
+                                    className="inline-flex items-center rounded-full px-1 py-0.5 bg-white/95 dark:bg-gray-900/95 text-[#0066FF] dark:text-blue-400 shadow-2xs"
                                   >
                                     <CheckCheck className="w-3.5 h-3.5 shrink-0" />
-                                    <span className="text-[10px] font-semibold leading-none">
-                                      {readCount}
-                                    </span>
-                                  </button>
+                                  </span>
+                                );
+                              }
+
+                              if (deliveredCount > 0) {
+                                return (
+                                  <span
+                                    aria-label="Teslim edildi"
+                                    title="Teslim edildi"
+                                    className="inline-flex items-center rounded-full px-1 py-0.5 bg-white/95 dark:bg-gray-900/95 text-gray-500 dark:text-gray-400 shadow-2xs"
+                                  >
+                                    <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                                  </span>
                                 );
                               }
 
                               return (
                                 <span
-                                  aria-label="Okundu"
-                                  title="Okundu"
-                                  className="inline-flex items-center rounded-full px-1 py-0.5 bg-white/95 dark:bg-gray-900/95 text-[#0066FF] dark:text-blue-400 shadow-2xs"
-                                >
-                                  <CheckCheck className="w-3.5 h-3.5 shrink-0" />
-                                </span>
-                              );
-                            }
-
-                            if (deliveredCount > 0) {
-                              return (
-                                <span
-                                  aria-label="Teslim edildi"
-                                  title="Teslim edildi"
+                                  aria-label="Gönderildi"
+                                  title="Gönderildi"
                                   className="inline-flex items-center rounded-full px-1 py-0.5 bg-white/95 dark:bg-gray-900/95 text-gray-500 dark:text-gray-400 shadow-2xs"
                                 >
-                                  <CheckCheck className="w-3.5 h-3.5 shrink-0" />
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
                                 </span>
                               );
-                            }
-
-                            return (
-                              <span
-                                aria-label="Gönderildi"
-                                title="Gönderildi"
-                                className="inline-flex items-center rounded-full px-1 py-0.5 bg-white/95 dark:bg-gray-900/95 text-gray-500 dark:text-gray-400 shadow-2xs"
-                              >
-                                <Check className="w-3.5 h-3.5 shrink-0" />
-                              </span>
-                            );
-                          })()}
+                            })()}
+                        </div>
                       </div>
+
+                      {isFailed && (onRetryFailedMessage || onDismissFailedMessage) && (
+                        <div className="mt-1 flex items-center justify-end gap-2 text-[11px]">
+                          <span className="text-red-600 dark:text-red-400 font-medium">
+                            Gönderilemedi
+                          </span>
+                          {onRetryFailedMessage && (
+                            <button
+                              type="button"
+                              disabled={sending || isComposerBlocked}
+                              onClick={() => void onRetryFailedMessage(msg)}
+                              className="inline-flex items-center gap-1 font-semibold text-[#0066FF] dark:text-blue-400 hover:underline cursor-pointer disabled:opacity-50"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Tekrar dene</span>
+                            </button>
+                          )}
+                          {onDismissFailedMessage && (
+                            <button
+                              type="button"
+                              onClick={() => onDismissFailedMessage(msg.id)}
+                              className="font-medium text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 cursor-pointer"
+                            >
+                              Kaldır
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {!isOutgoing && hoverMenuButton}

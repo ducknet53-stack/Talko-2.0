@@ -113,6 +113,60 @@ export function mapMessageRecordToItem(
   };
 }
 
+export function mergeAndSortMessages(
+  messages: ChatMessageItem[]
+): ChatMessageItem[] {
+  if (messages.length <= 1) return messages;
+
+  const byId = new Map<string, ChatMessageItem>();
+  for (const msg of messages) {
+    const existing = byId.get(msg.id);
+    if (!existing) {
+      byId.set(msg.id, msg);
+      continue;
+    }
+
+    const isDeleted = Boolean(msg.deletedAt || existing.deletedAt);
+    byId.set(msg.id, {
+      ...existing,
+      ...msg,
+      body: isDeleted ? '' : msg.body,
+      mediaPath: isDeleted ? null : (msg.mediaPath ?? existing.mediaPath ?? null),
+      mediaUrl: isDeleted ? null : (msg.mediaUrl ?? existing.mediaUrl ?? null),
+      editedAt: isDeleted ? null : (msg.editedAt ?? existing.editedAt ?? null),
+      deletedAt: msg.deletedAt ?? existing.deletedAt ?? null,
+      deletedBy: msg.deletedBy ?? existing.deletedBy ?? null,
+    });
+  }
+
+  return Array.from(byId.values())
+    .map((msg, index) => {
+      const parsedMs = msg.createdAt ? Date.parse(msg.createdAt) : Number.NaN;
+      return {
+        msg,
+        index,
+        ms: Number.isFinite(parsedMs) ? parsedMs : Number.MAX_SAFE_INTEGER,
+        isTemp:
+          msg.id.startsWith('temp-') ||
+          msg.status === 'sending' ||
+          msg.status === 'failed',
+      };
+    })
+    .sort((a, b) => {
+      if (a.ms !== b.ms) {
+        return a.ms - b.ms;
+      }
+      if (a.isTemp !== b.isTemp) {
+        return a.isTemp ? 1 : -1;
+      }
+      if (!a.isTemp && !b.isTemp && a.msg.id !== b.msg.id) {
+        return a.msg.id.localeCompare(b.msg.id);
+      }
+      return a.index - b.index;
+    })
+    .map((entry) => entry.msg);
+}
+
 export async function resolveChatMediaSignedUrl(
   mediaPath: string | null | undefined
 ): Promise<string | null> {
@@ -333,51 +387,70 @@ export async function findDirectConversation(otherUserId: string): Promise<{
 
 export async function fetchConversationMessages(
   conversationId: string,
-  currentUserId: string
-): Promise<{ messages: ChatMessageItem[]; error: string | null }> {
+  currentUserId: string,
+  options?: {
+    limit?: number;
+    beforeCreatedAt?: string;
+  }
+): Promise<{
+  messages: ChatMessageItem[];
+  hasMore: boolean;
+  error: string | null;
+}> {
   if (!supabase) {
     return {
       messages: [],
+      hasMore: false,
       error: 'Supabase bağlantısı henüz yapılandırılmadı.',
     };
   }
 
+  const pageSize = Math.min(Math.max(options?.limit ?? 200, 20), 500);
+
   try {
+    const buildQuery = (fields: string) => {
+      let query = supabase!
+        .from('messages')
+        .select(fields)
+        .eq('conversation_id', conversationId);
+
+      if (options?.beforeCreatedAt) {
+        query = query.lte('created_at', options.beforeCreatedAt);
+      }
+
+      return query
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(pageSize + 1);
+    };
+
     let rawRecords: MessageRecord[] = [];
-    const primaryRes = await supabase
-      .from('messages')
-      .select(MESSAGE_SELECT_FIELDS)
-      .eq('conversation_id', conversationId)
-      .order('created_at', { ascending: true })
-      .limit(200);
+    const primaryRes = await buildQuery(MESSAGE_SELECT_FIELDS);
 
     if (primaryRes.error) {
       if (
         isMissingRpcOrColumnError(primaryRes.error, 'edited_at') ||
         isMissingRpcOrColumnError(primaryRes.error, 'deleted_at')
       ) {
-        const fallbackRes = await supabase
-          .from('messages')
-          .select(LEGACY_MESSAGE_SELECT_FIELDS)
-          .eq('conversation_id', conversationId)
-          .order('created_at', { ascending: true })
-          .limit(200);
+        const fallbackRes = await buildQuery(LEGACY_MESSAGE_SELECT_FIELDS);
 
         if (fallbackRes.error) {
           logSupabaseError('fetchConversationMessages fallback', fallbackRes.error);
           return {
             messages: [],
+            hasMore: false,
             error: mapSchemaOrDbError(
               fallbackRes.error,
               'Mesaj geçmişi yüklenemedi.'
             ),
           };
         }
-        rawRecords = (fallbackRes.data as MessageRecord[] | null) ?? [];
+        rawRecords = (fallbackRes.data as unknown as MessageRecord[] | null) ?? [];
       } else {
         logSupabaseError('fetchConversationMessages', primaryRes.error);
         return {
           messages: [],
+          hasMore: false,
           error: mapSchemaOrDbError(
             primaryRes.error,
             'Mesaj geçmişi yüklenemedi.'
@@ -385,21 +458,26 @@ export async function fetchConversationMessages(
         };
       }
     } else {
-      rawRecords = (primaryRes.data as MessageRecord[] | null) ?? [];
+      rawRecords = (primaryRes.data as unknown as MessageRecord[] | null) ?? [];
     }
 
-    const hydratedRecords = await attachSignedUrlsToRecords(rawRecords);
+    const hasMore = rawRecords.length > pageSize;
+    const boundedRecords = hasMore ? rawRecords.slice(0, pageSize) : rawRecords;
+    const chronologicalRecords = [...boundedRecords].reverse();
+    const hydratedRecords = await attachSignedUrlsToRecords(chronologicalRecords);
 
     return {
-      messages: hydratedRecords.map((rec) =>
-        mapMessageRecordToItem(rec, currentUserId)
+      messages: mergeAndSortMessages(
+        hydratedRecords.map((rec) => mapMessageRecordToItem(rec, currentUserId))
       ),
+      hasMore,
       error: null,
     };
   } catch (err) {
     logSupabaseError('fetchConversationMessages exception', err);
     return {
       messages: [],
+      hasMore: false,
       error: 'Mesajlar yüklenirken bağlantı hatası oluştu.',
     };
   }
@@ -428,26 +506,55 @@ export async function sendPersistentMessage(params: {
 
   try {
     if (params.conversationId) {
-      const { data, error } = await supabase
+      const payload = {
+        conversation_id: params.conversationId,
+        sender_id: params.currentUserId,
+        body: trimmed,
+        message_type: 'text',
+      };
+
+      const primaryInsert = await supabase
         .from('messages')
-        .insert({
-          conversation_id: params.conversationId,
-          sender_id: params.currentUserId,
-          body: trimmed,
-          message_type: 'text',
-        })
-        .select(LEGACY_MESSAGE_SELECT_FIELDS)
+        .insert(payload)
+        .select(MESSAGE_SELECT_FIELDS)
         .single();
 
-      if (error) {
-        logSupabaseError('sendMessage insert', error);
+      if (primaryInsert.error) {
+        if (
+          isMissingRpcOrColumnError(primaryInsert.error, 'edited_at') ||
+          isMissingRpcOrColumnError(primaryInsert.error, 'deleted_at')
+        ) {
+          const fallbackInsert = await supabase
+            .from('messages')
+            .insert(payload)
+            .select(LEGACY_MESSAGE_SELECT_FIELDS)
+            .single();
+
+          if (fallbackInsert.error) {
+            logSupabaseError('sendMessage insert fallback', fallbackInsert.error);
+            return {
+              message: null,
+              error: mapSchemaOrDbError(fallbackInsert.error, 'Mesaj gönderilemedi.'),
+            };
+          }
+
+          return {
+            message: fallbackInsert.data as unknown as MessageRecord,
+            error: null,
+          };
+        }
+
+        logSupabaseError('sendMessage insert', primaryInsert.error);
         return {
           message: null,
-          error: mapSchemaOrDbError(error, 'Mesaj gönderilemedi.'),
+          error: mapSchemaOrDbError(primaryInsert.error, 'Mesaj gönderilemedi.'),
         };
       }
 
-      return { message: data as MessageRecord, error: null };
+      return {
+        message: primaryInsert.data as unknown as MessageRecord,
+        error: null,
+      };
     }
 
     if (!params.recipientId) {
@@ -570,19 +677,42 @@ export async function sendDirectImageMessage(params: {
       };
     }
 
-    const { data: inserted, error: insertError } = await supabase
+    const imagePayload = {
+      conversation_id: targetConversationId,
+      sender_id: params.currentUserId,
+      body: trimmedCaption,
+      message_type: 'image',
+      media_path: objectPath,
+      media_mime: validation.mimeType,
+      media_size: params.file.size,
+    };
+
+    let inserted: MessageRecord | null = null;
+    let insertError: { code?: string; message?: string } | null = null;
+
+    const primaryInsert = await supabase
       .from('messages')
-      .insert({
-        conversation_id: targetConversationId,
-        sender_id: params.currentUserId,
-        body: trimmedCaption,
-        message_type: 'image',
-        media_path: objectPath,
-        media_mime: validation.mimeType,
-        media_size: params.file.size,
-      })
-      .select(LEGACY_MESSAGE_SELECT_FIELDS)
+      .insert(imagePayload)
+      .select(MESSAGE_SELECT_FIELDS)
       .single();
+
+    if (
+      primaryInsert.error &&
+      (isMissingRpcOrColumnError(primaryInsert.error, 'edited_at') ||
+        isMissingRpcOrColumnError(primaryInsert.error, 'deleted_at'))
+    ) {
+      const fallbackInsert = await supabase
+        .from('messages')
+        .insert(imagePayload)
+        .select(LEGACY_MESSAGE_SELECT_FIELDS)
+        .single();
+
+      inserted = (fallbackInsert.data as unknown as MessageRecord | null) ?? null;
+      insertError = fallbackInsert.error;
+    } else {
+      inserted = (primaryInsert.data as unknown as MessageRecord | null) ?? null;
+      insertError = primaryInsert.error;
+    }
 
     if (insertError || !inserted) {
       logSupabaseError('sendDirectImageMessage insert', insertError);
@@ -597,7 +727,7 @@ export async function sendDirectImageMessage(params: {
       };
     }
 
-    const record = inserted as MessageRecord;
+    const record = inserted;
     const signedUrl = await resolveChatMediaSignedUrl(objectPath);
 
     return {

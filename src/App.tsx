@@ -28,6 +28,7 @@ import {
   mapMessageRecordToItem,
   markConversationRead,
   markConversationsDelivered,
+  mergeAndSortMessages,
   resolveChatMediaSignedUrl,
   sendDirectImageMessage,
   sendPersistentMessage,
@@ -126,6 +127,56 @@ function readActiveChatSession(
   }
 }
 
+function getChatTargetKey(
+  conversationId: string | null | undefined,
+  recipientId: string | null | undefined
+): string | null {
+  if (conversationId) return `conv:${conversationId}`;
+  if (recipientId) return `user:${recipientId}`;
+  return null;
+}
+
+function mergeFetchedHistory(
+  prev: ChatMessageItem[],
+  fetched: ChatMessageItem[],
+  conversationId: string,
+  options?: { prependOlder?: boolean }
+): ChatMessageItem[] {
+  if (options?.prependOlder) {
+    return mergeAndSortMessages([...fetched, ...prev]);
+  }
+
+  const fetchedTimes = fetched
+    .map((m) => (m.createdAt ? Date.parse(m.createdAt) : Number.NaN))
+    .filter((ms) => Number.isFinite(ms));
+  const minFetchedMs =
+    fetchedTimes.length > 0 ? Math.min(...fetchedTimes) : null;
+  const maxFetchedMs =
+    fetchedTimes.length > 0 ? Math.max(...fetchedTimes) : null;
+
+  const preserved = prev.filter((m) => {
+    if (m.conversationId && m.conversationId !== conversationId) {
+      return false;
+    }
+    const isTemp =
+      m.id.startsWith('temp-') ||
+      m.status === 'sending' ||
+      m.status === 'failed';
+    if (isTemp) return true;
+
+    const ms = m.createdAt ? Date.parse(m.createdAt) : Number.NaN;
+    if (!Number.isFinite(ms)) return false;
+
+    if (minFetchedMs === null || maxFetchedMs === null) {
+      return true;
+    }
+
+    return ms < minFetchedMs || ms >= maxFetchedMs;
+  });
+
+  return mergeAndSortMessages([...preserved, ...fetched]);
+}
+
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [session, setSession] = useState<Session | null>(null);
@@ -164,6 +215,8 @@ export default function App() {
     string | null
   >(null);
   const [activeMessages, setActiveMessages] = useState<ChatMessageItem[]>([]);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [messagesError, setMessagesError] = useState<string | null>(null);
   const [sendingMessage, setSendingMessage] = useState(false);
@@ -196,16 +249,28 @@ export default function App() {
   const workspaceModeRef = useRef<'chat' | 'group'>('chat');
   const mobileRightOpenRef = useRef(false);
   const groupParticipantsRef = useRef<UserDirectoryItem[]>([]);
+  const conversationsRef = useRef<ChatSummary[]>([]);
   const accessTokenRef = useRef<string | null>(null);
   const presenceChannelRef = useRef<RealtimeChannel | null>(null);
   const typingChannelRef = useRef<RealtimeChannel | null>(null);
   const typingChannelConversationIdRef = useRef<string | null>(null);
   const refreshSeqRef = useRef(0);
+  const historyLoadSeqRef = useRef(0);
+  const olderLoadSeqRef = useRef(0);
+  const chatSelectionSeqRef = useRef(0);
+  const userSelectedChatRef = useRef(false);
+  const failedMessagesByTargetRef = useRef<Record<string, ChatMessageItem[]>>(
+    {}
+  );
   const wasBannedRef = useRef(false);
 
   useEffect(() => {
     activeConversationIdRef.current = activeConversationId;
   }, [activeConversationId]);
+
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
 
   useEffect(() => {
     currentUserIdRef.current = session?.user?.id ?? null;
@@ -287,6 +352,13 @@ export default function App() {
       if (!mounted) return;
       setSession(nextSession ?? null);
       if (!nextSession) {
+        historyLoadSeqRef.current += 1;
+        olderLoadSeqRef.current += 1;
+        chatSelectionSeqRef.current += 1;
+        userSelectedChatRef.current = false;
+        failedMessagesByTargetRef.current = {};
+        activeConversationIdRef.current = null;
+        selectedUserRef.current = null;
         setOwnProfile(null);
         setOwnProfileError(null);
         setDirectoryUsers([]);
@@ -295,6 +367,9 @@ export default function App() {
         setConversationsError(null);
         setActiveConversationId(null);
         setActiveMessages([]);
+        setHasMoreMessages(false);
+        setLoadingOlderMessages(false);
+        setMessagesLoading(false);
         setMessagesError(null);
         setSendError(null);
         setOwnProfileOpen(false);
@@ -324,7 +399,10 @@ export default function App() {
 
   const exitRemovedOrLeftGroup = useCallback((conversationId: string) => {
     const userId = currentUserIdRef.current;
+    delete failedMessagesByTargetRef.current[`conv:${conversationId}`];
     if (activeConversationIdRef.current === conversationId) {
+      historyLoadSeqRef.current += 1;
+      olderLoadSeqRef.current += 1;
       activeConversationIdRef.current = null;
       setActiveConversationId(null);
       setActiveGroupDetails(null);
@@ -332,6 +410,9 @@ export default function App() {
       setParticipantReceipts([]);
       setGroupInfoModalOpen(false);
       setActiveMessages([]);
+      setHasMoreMessages(false);
+      setLoadingOlderMessages(false);
+      setMessagesLoading(false);
       setMessagesError(null);
       setSendError(null);
       setMobileRightOpen(false);
@@ -388,38 +469,112 @@ export default function App() {
   }, [loadGroupDetails]);
 
   const loadConversationHistory = useCallback(
-    async (conversationId: string, userId: string, markRead = true) => {
-      setMessagesLoading(true);
-      setMessagesError(null);
-      const res = await fetchConversationMessages(conversationId, userId);
+    async (
+      conversationId: string,
+      userId: string,
+      markRead = true,
+      options?: { silent?: boolean }
+    ) => {
+      const seq = ++historyLoadSeqRef.current;
+      const silent = Boolean(options?.silent);
+      if (!silent) {
+        setMessagesLoading(true);
+        setMessagesError(null);
+      }
 
-      // Guard against stale response if user switched chats while loading
-      if (activeConversationIdRef.current !== conversationId) {
+      const res = await fetchConversationMessages(conversationId, userId, {
+        limit: 200,
+      });
+
+      // Guard against stale or superseded responses
+      if (
+        activeConversationIdRef.current !== conversationId ||
+        seq !== historyLoadSeqRef.current ||
+        currentUserIdRef.current !== userId
+      ) {
         return;
       }
 
-      setActiveMessages(res.messages);
-      setMessagesError(res.error);
-      setMessagesLoading(false);
-
-      if (!res.error) {
-        const isPageVisible =
-          typeof document === 'undefined' ||
-          document.visibilityState === 'visible';
-        if (markRead && isPageVisible) {
-          setConversations((prev) =>
-            prev.map((c) =>
-              c.id === conversationId ? { ...c, unreadCount: 0 } : c
-            )
-          );
-          await markConversationRead(conversationId, userId);
-        } else {
-          void markConversationsDelivered([conversationId]);
+      if (res.error) {
+        if (!silent) {
+          setMessagesError(res.error);
+          setMessagesLoading(false);
         }
+        return;
+      }
+
+      setActiveMessages((prev) =>
+        mergeFetchedHistory(prev, res.messages, conversationId)
+      );
+      setHasMoreMessages((prev) => (silent ? prev || res.hasMore : res.hasMore));
+      setMessagesError(null);
+      if (!silent) {
+        setMessagesLoading(false);
+      }
+
+      const isPageVisible =
+        typeof document === 'undefined' ||
+        document.visibilityState === 'visible';
+      if (markRead && isPageVisible) {
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === conversationId ? { ...c, unreadCount: 0 } : c
+          )
+        );
+        await markConversationRead(conversationId, userId);
+      } else {
+        void markConversationsDelivered([conversationId]);
       }
     },
     []
   );
+
+  const handleLoadOlderMessages = useCallback(async () => {
+    const convId = activeConversationIdRef.current;
+    const userId = currentUserIdRef.current;
+    if (!convId || !userId || loadingOlderMessages) return;
+
+    const oldestPersisted = activeMessages.find(
+      (m) =>
+        m.createdAt &&
+        !m.id.startsWith('temp-') &&
+        m.status !== 'sending' &&
+        m.status !== 'failed'
+    );
+    if (!oldestPersisted?.createdAt) {
+      setHasMoreMessages(false);
+      return;
+    }
+
+    const seq = ++olderLoadSeqRef.current;
+    setLoadingOlderMessages(true);
+
+    const res = await fetchConversationMessages(convId, userId, {
+      limit: 200,
+      beforeCreatedAt: oldestPersisted.createdAt,
+    });
+
+    if (
+      activeConversationIdRef.current !== convId ||
+      seq !== olderLoadSeqRef.current ||
+      currentUserIdRef.current !== userId
+    ) {
+      setLoadingOlderMessages(false);
+      return;
+    }
+
+    setLoadingOlderMessages(false);
+
+    if (res.error) {
+      setSendError(res.error);
+      return;
+    }
+
+    setActiveMessages((prev) =>
+      mergeFetchedHistory(prev, res.messages, convId, { prependOlder: true })
+    );
+    setHasMoreMessages(res.hasMore);
+  }, [activeMessages, loadingOlderMessages]);
 
   const loadConversationParticipants = useCallback(
     async (conversationId: string) => {
@@ -456,7 +611,13 @@ export default function App() {
       setModerationLoading(false);
 
       if (!modRes.error && modRes.status.activeBan) {
+        historyLoadSeqRef.current += 1;
+        olderLoadSeqRef.current += 1;
+        chatSelectionSeqRef.current += 1;
+        userSelectedChatRef.current = false;
+        failedMessagesByTargetRef.current = {};
         activeConversationIdRef.current = null;
+        selectedUserRef.current = null;
         setOwnProfile(null);
         setOwnProfileError(null);
         setStaffPanelOpen(false);
@@ -466,6 +627,9 @@ export default function App() {
         setActiveModal(null);
         setActiveConversationId(null);
         setActiveMessages([]);
+        setHasMoreMessages(false);
+        setLoadingOlderMessages(false);
+        setMessagesLoading(false);
         setSelectedUser(null);
         setGroupParticipants([]);
         setParticipantReceipts([]);
@@ -502,49 +666,58 @@ export default function App() {
         void markConversationsDelivered(convRes.chats.map((c) => c.id));
       }
 
-      // Restore active conversation after refresh if still valid
-      const saved = readActiveChatSession(userId);
-      if (saved?.conversationId) {
-        const matchedChat = convRes.chats.find(
-          (c) => c.id === saved.conversationId
-        );
-        if (matchedChat) {
-          const matchedUser = matchedChat.otherIsBanned
-            ? null
-            : (dirRes.users.find((u) => u.id === matchedChat.otherUserId) ??
-              (matchedChat.otherUserId
-                ? {
-                    id: matchedChat.otherUserId,
-                    displayName: matchedChat.displayName,
-                    username: matchedChat.username ?? '',
-                    avatarUrl: matchedChat.avatarUrl,
-                    about: matchedChat.otherAbout,
-                    lastSeenAt: matchedChat.otherLastSeenAt ?? null,
-                    role: 'user' as const,
-                    isVerified: matchedChat.otherIsVerified ?? false,
-                  }
-                : null));
-          setSelectedUser(matchedUser);
-          workspaceModeRef.current = matchedChat.isGroup ? 'group' : 'chat';
-          setWorkspaceMode(matchedChat.isGroup ? 'group' : 'chat');
-          setGroupParticipants([]);
-          setParticipantReceipts([]);
-          setActiveGroupDetails(
-            matchedChat.isGroup
-              ? {
-                  id: matchedChat.id,
-                  title: matchedChat.displayName,
-                  avatarUrl: matchedChat.avatarUrl,
-                  createdBy: null,
-                }
-              : null
+      // Restore active conversation after refresh only if user has not already picked a chat
+      if (
+        !userSelectedChatRef.current &&
+        !activeConversationIdRef.current &&
+        !selectedUserRef.current
+      ) {
+        const saved = readActiveChatSession(userId);
+        if (saved?.conversationId) {
+          const matchedChat = convRes.chats.find(
+            (c) => c.id === saved.conversationId
           );
-          activeConversationIdRef.current = matchedChat.id;
-          setActiveConversationId(matchedChat.id);
-          void loadConversationHistory(matchedChat.id, userId, true);
-          void loadConversationParticipants(matchedChat.id);
-          if (matchedChat.isGroup) {
-            void loadGroupDetails(matchedChat.id);
+          if (matchedChat) {
+            const matchedUser = matchedChat.otherIsBanned
+              ? null
+              : (dirRes.users.find((u) => u.id === matchedChat.otherUserId) ??
+                (matchedChat.otherUserId
+                  ? {
+                      id: matchedChat.otherUserId,
+                      displayName: matchedChat.displayName,
+                      username: matchedChat.username ?? '',
+                      avatarUrl: matchedChat.avatarUrl,
+                      about: matchedChat.otherAbout,
+                      lastSeenAt: matchedChat.otherLastSeenAt ?? null,
+                      role: 'user' as const,
+                      isVerified: matchedChat.otherIsVerified ?? false,
+                    }
+                  : null));
+            selectedUserRef.current = matchedUser;
+            setSelectedUser(matchedUser);
+            workspaceModeRef.current = matchedChat.isGroup ? 'group' : 'chat';
+            setWorkspaceMode(matchedChat.isGroup ? 'group' : 'chat');
+            setGroupParticipants([]);
+            setParticipantReceipts([]);
+            setActiveGroupDetails(
+              matchedChat.isGroup
+                ? {
+                    id: matchedChat.id,
+                    title: matchedChat.displayName,
+                    avatarUrl: matchedChat.avatarUrl,
+                    createdBy: null,
+                  }
+                : null
+            );
+            activeConversationIdRef.current = matchedChat.id;
+            setActiveConversationId(matchedChat.id);
+            setHasMoreMessages(false);
+            setLoadingOlderMessages(false);
+            void loadConversationHistory(matchedChat.id, userId, true);
+            void loadConversationParticipants(matchedChat.id);
+            if (matchedChat.isGroup) {
+              void loadGroupDetails(matchedChat.id);
+            }
           }
         }
       }
@@ -573,12 +746,21 @@ export default function App() {
     setModerationResolvedUserId(userId);
 
     if (nextBanned) {
+      historyLoadSeqRef.current += 1;
+      olderLoadSeqRef.current += 1;
+      chatSelectionSeqRef.current += 1;
+      userSelectedChatRef.current = false;
+      failedMessagesByTargetRef.current = {};
       activeConversationIdRef.current = null;
+      selectedUserRef.current = null;
       setOwnProfile(null);
       setDirectoryUsers([]);
       setConversations([]);
       setActiveConversationId(null);
       setActiveMessages([]);
+      setHasMoreMessages(false);
+      setLoadingOlderMessages(false);
+      setMessagesLoading(false);
       setSelectedUser(null);
       setGroupParticipants([]);
       setParticipantReceipts([]);
@@ -671,7 +853,7 @@ export default function App() {
         window.innerWidth >= 768 ||
         mobileRightOpenRef.current);
 
-    const handleVisibilityReadSync = () => {
+    const syncActiveAndConversations = (silentMessages: boolean) => {
       void (async () => {
         const convId = activeConversationIdRef.current;
         if (convId && isChatActivelyViewed()) {
@@ -683,6 +865,15 @@ export default function App() {
         if (document.visibilityState === 'visible') {
           void refreshModerationStatus();
           void refreshConversations();
+          if (silentMessages && convId) {
+            void loadConversationHistory(
+              convId,
+              userId,
+              isChatActivelyViewed(),
+              { silent: true }
+            );
+            void loadConversationParticipants(convId);
+          }
           void fetchDirectoryProfiles(userId).then((dirRes) => {
             if (currentUserIdRef.current === userId && !dirRes.error) {
               setDirectoryUsers(dirRes.users);
@@ -692,8 +883,18 @@ export default function App() {
       })();
     };
 
-    document.addEventListener('visibilitychange', handleVisibilityReadSync);
+    const handleVisibilityReadSync = () => {
+      syncActiveAndConversations(document.visibilityState === 'visible');
+    };
 
+    const handleOnlineResync = () => {
+      syncActiveAndConversations(true);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityReadSync);
+    window.addEventListener('online', handleOnlineResync);
+
+    let hasSubscribedOnce = false;
     const channel = client
       .channel(`talko-realtime-${userId}`)
       .on(
@@ -727,24 +928,9 @@ export default function App() {
                 hydratedRecord,
                 userId
               );
-              setActiveMessages((prev) => {
-                const existingIndex = prev.findIndex(
-                  (m) => m.id === incomingItem.id
-                );
-                if (existingIndex !== -1) {
-                  const existing = prev[existingIndex];
-                  if (!existing.mediaUrl && incomingItem.mediaUrl) {
-                    const next = [...prev];
-                    next[existingIndex] = {
-                      ...existing,
-                      mediaUrl: incomingItem.mediaUrl,
-                    };
-                    return next;
-                  }
-                  return prev;
-                }
-                return [...prev, incomingItem];
-              });
+              setActiveMessages((prev) =>
+                mergeAndSortMessages([...prev, incomingItem])
+              );
 
               const previewText =
                 hydratedRecord.message_type === 'image'
@@ -800,30 +986,67 @@ export default function App() {
               }
             } else if (
               !activeConversationIdRef.current &&
+              workspaceModeRef.current === 'chat' &&
               selectedUserRef.current &&
               hydratedRecord.sender_id === selectedUserRef.current.id
             ) {
-              setTypingUsersById((prev) => {
-                if (!(hydratedRecord.sender_id in prev)) return prev;
-                const next = { ...prev };
-                delete next[hydratedRecord.sender_id];
-                return next;
-              });
-              activeConversationIdRef.current = hydratedRecord.conversation_id;
-              setActiveConversationId(hydratedRecord.conversation_id);
-              saveActiveChatSession(
-                userId,
-                hydratedRecord.conversation_id,
-                selectedUserRef.current.id
+              const targetUserId = selectedUserRef.current.id;
+              const knownConv = conversationsRef.current.find(
+                (c) => c.id === hydratedRecord.conversation_id
               );
-              void loadConversationHistory(
-                hydratedRecord.conversation_id,
-                userId,
-                isChatActivelyViewed()
+              let isMatchingDirectChat = Boolean(
+                knownConv &&
+                  !knownConv.isGroup &&
+                  knownConv.otherUserId === targetUserId
               );
-              void loadConversationParticipants(
-                hydratedRecord.conversation_id
-              );
+
+              if (!knownConv) {
+                const lookup = await findDirectConversation(targetUserId);
+                isMatchingDirectChat =
+                  lookup.conversationId === hydratedRecord.conversation_id;
+              }
+
+              if (
+                isMatchingDirectChat &&
+                !activeConversationIdRef.current &&
+                workspaceModeRef.current === 'chat' &&
+                selectedUserRef.current?.id === targetUserId &&
+                currentUserIdRef.current === userId
+              ) {
+                const incomingItem = mapMessageRecordToItem(
+                  hydratedRecord,
+                  userId
+                );
+                setTypingUsersById((prev) => {
+                  if (!(hydratedRecord.sender_id in prev)) return prev;
+                  const next = { ...prev };
+                  delete next[hydratedRecord.sender_id];
+                  return next;
+                });
+                activeConversationIdRef.current = hydratedRecord.conversation_id;
+                setActiveConversationId(hydratedRecord.conversation_id);
+                setActiveMessages((prev) =>
+                  mergeAndSortMessages([...prev, incomingItem])
+                );
+                saveActiveChatSession(
+                  userId,
+                  hydratedRecord.conversation_id,
+                  targetUserId
+                );
+                void loadConversationHistory(
+                  hydratedRecord.conversation_id,
+                  userId,
+                  isChatActivelyViewed(),
+                  { silent: true }
+                );
+                void loadConversationParticipants(
+                  hydratedRecord.conversation_id
+                );
+              } else if (hydratedRecord.sender_id !== userId) {
+                void markConversationsDelivered([
+                  hydratedRecord.conversation_id,
+                ]);
+              }
             } else {
               const previewText =
                 hydratedRecord.message_type === 'image'
@@ -1124,10 +1347,29 @@ export default function App() {
           void refreshModerationStatus();
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          if (hasSubscribedOnce) {
+            void refreshConversations();
+            void refreshModerationStatus();
+            const convId = activeConversationIdRef.current;
+            if (convId) {
+              void loadConversationHistory(
+                convId,
+                userId,
+                isChatActivelyViewed(),
+                { silent: true }
+              );
+              void loadConversationParticipants(convId);
+            }
+          }
+          hasSubscribedOnce = true;
+        }
+      });
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityReadSync);
+      window.removeEventListener('online', handleOnlineResync);
       void client.removeChannel(channel);
     };
   }, [
@@ -1504,6 +1746,11 @@ export default function App() {
       const userId = session?.user?.id;
       if (!userId) return;
 
+      userSelectedChatRef.current = true;
+      chatSelectionSeqRef.current += 1;
+      historyLoadSeqRef.current += 1;
+      olderLoadSeqRef.current += 1;
+
       const userFromDirectory = chat.otherIsBanned
         ? null
         : chat.otherUserId
@@ -1519,6 +1766,12 @@ export default function App() {
             }
           : null;
 
+      const targetKey = getChatTargetKey(chat.id, chat.otherUserId ?? null);
+      const pendingFailed = targetKey
+        ? failedMessagesByTargetRef.current[targetKey] ?? []
+        : [];
+
+      selectedUserRef.current = userFromDirectory;
       setSelectedUser(userFromDirectory);
       workspaceModeRef.current = chat.isGroup ? 'group' : 'chat';
       setWorkspaceMode(chat.isGroup ? 'group' : 'chat');
@@ -1537,6 +1790,9 @@ export default function App() {
       setGroupInfoModalOpen(false);
       setSendError(null);
       setMessagesError(null);
+      setHasMoreMessages(false);
+      setLoadingOlderMessages(false);
+      setActiveMessages(pendingFailed);
       activeConversationIdRef.current = chat.id;
       setActiveConversationId(chat.id);
       mobileRightOpenRef.current = true;
@@ -1569,6 +1825,12 @@ export default function App() {
   const handleStartChatFromProfile = useCallback(
     async (user: UserDirectoryItem | null) => {
       const userId = session?.user?.id;
+      userSelectedChatRef.current = true;
+      const selectionSeq = ++chatSelectionSeqRef.current;
+      historyLoadSeqRef.current += 1;
+      olderLoadSeqRef.current += 1;
+
+      selectedUserRef.current = user;
       setSelectedUser(user);
       workspaceModeRef.current = 'chat';
       setWorkspaceMode('chat');
@@ -1579,6 +1841,8 @@ export default function App() {
       setActiveTab('chats');
       setSendError(null);
       setMessagesError(null);
+      setHasMoreMessages(false);
+      setLoadingOlderMessages(false);
       mobileRightOpenRef.current = true;
       setMobileRightOpen(true);
 
@@ -1586,6 +1850,7 @@ export default function App() {
         activeConversationIdRef.current = null;
         setActiveConversationId(null);
         setActiveMessages([]);
+        setMessagesLoading(false);
         return;
       }
 
@@ -1595,16 +1860,45 @@ export default function App() {
       );
 
       let convId = existing?.id ?? null;
-      if (!convId) {
-        const lookup = await findDirectConversation(user.id);
-        if (lookup.error) {
-          setMessagesError(lookup.error);
-        }
-        convId = lookup.conversationId;
-      }
-
+      const initialTargetKey = getChatTargetKey(convId, user.id);
+      setActiveMessages(
+        initialTargetKey
+          ? failedMessagesByTargetRef.current[initialTargetKey] ?? []
+          : []
+      );
       activeConversationIdRef.current = convId;
       setActiveConversationId(convId);
+
+      if (!convId) {
+        setMessagesLoading(true);
+        const lookup = await findDirectConversation(user.id);
+        if (
+          selectionSeq !== chatSelectionSeqRef.current ||
+          currentUserIdRef.current !== userId
+        ) {
+          return;
+        }
+        if (lookup.error) {
+          setMessagesError(lookup.error);
+          setMessagesLoading(false);
+          return;
+        }
+        convId = lookup.conversationId;
+        activeConversationIdRef.current = convId;
+        setActiveConversationId(convId);
+        if (convId) {
+          const resolvedKey = getChatTargetKey(convId, user.id);
+          const draftFailed =
+            failedMessagesByTargetRef.current[`user:${user.id}`] ?? [];
+          const convFailed = resolvedKey
+            ? failedMessagesByTargetRef.current[resolvedKey] ?? []
+            : [];
+          if (draftFailed.length > 0 || convFailed.length > 0) {
+            setActiveMessages(mergeAndSortMessages([...convFailed, ...draftFailed]));
+          }
+        }
+      }
+
       saveActiveChatSession(userId, convId, user.id);
 
       if (convId) {
@@ -1613,7 +1907,6 @@ export default function App() {
           loadConversationParticipants(convId),
         ]);
       } else {
-        setActiveMessages([]);
         setMessagesLoading(false);
       }
     },
@@ -1671,8 +1964,9 @@ export default function App() {
   const handleSendMessage = useCallback(
     async (body: string): Promise<boolean> => {
       const userId = session?.user?.id;
-      const recipientId = selectedUser?.id ?? null;
+      const recipientId = selectedUserRef.current?.id ?? null;
       const currentConvId = activeConversationIdRef.current;
+      const targetKey = getChatTargetKey(currentConvId, recipientId);
 
       if (moderationStatus.activeBan) {
         setSendError('Hesabınız banlı olduğu için mesaj gönderemezsiniz.');
@@ -1715,7 +2009,7 @@ export default function App() {
         status: 'sending',
       };
 
-      setActiveMessages((prev) => [...prev, optimisticMsg]);
+      setActiveMessages((prev) => mergeAndSortMessages([...prev, optimisticMsg]));
 
       const { message, error } = await sendPersistentMessage({
         currentUserId: userId,
@@ -1726,9 +2020,34 @@ export default function App() {
 
       setSendingMessage(false);
 
+      const isStillOnSameTarget = currentConvId
+        ? activeConversationIdRef.current === currentConvId
+        : !activeConversationIdRef.current &&
+          workspaceModeRef.current === 'chat' &&
+          selectedUserRef.current?.id === recipientId;
+
       if (error || !message) {
-        setActiveMessages((prev) => prev.filter((m) => m.id !== tempId));
-        setSendError(error || 'Mesaj veritabanına kaydedilemedi.');
+        const failedMsg: ChatMessageItem = {
+          ...optimisticMsg,
+          status: 'failed',
+        };
+        if (targetKey) {
+          const existingFailed =
+            failedMessagesByTargetRef.current[targetKey] ?? [];
+          failedMessagesByTargetRef.current[targetKey] = mergeAndSortMessages([
+            ...existingFailed.filter((m) => m.id !== tempId),
+            failedMsg,
+          ]);
+        }
+        if (isStillOnSameTarget) {
+          setActiveMessages((prev) =>
+            mergeAndSortMessages([
+              ...prev.filter((m) => m.id !== tempId),
+              failedMsg,
+            ])
+          );
+          setSendError(error || 'Mesaj veritabanına kaydedilemedi.');
+        }
         if (
           error &&
           /ban|susturul|42501|row-level security|mesaj gönderilemez/i.test(
@@ -1748,21 +2067,28 @@ export default function App() {
 
       const persistedItem = mapMessageRecordToItem(message, userId);
 
-      // Update conversationId immediately if this was the first message
-      if (activeConversationIdRef.current !== message.conversation_id) {
+      // Adopt conversationId only if user is still looking at the exact draft where send began
+      if (
+        isStillOnSameTarget &&
+        activeConversationIdRef.current !== message.conversation_id
+      ) {
         activeConversationIdRef.current = message.conversation_id;
         setActiveConversationId(message.conversation_id);
         saveActiveChatSession(userId, message.conversation_id, recipientId);
         void loadConversationParticipants(message.conversation_id);
       }
 
-      setActiveMessages((prev) => {
-        const withoutTemp = prev.filter((m) => m.id !== tempId);
-        if (withoutTemp.some((m) => m.id === persistedItem.id)) {
-          return withoutTemp;
-        }
-        return [...withoutTemp, persistedItem];
-      });
+      if (
+        isStillOnSameTarget ||
+        activeConversationIdRef.current === message.conversation_id
+      ) {
+        setActiveMessages((prev) =>
+          mergeAndSortMessages([
+            ...prev.filter((m) => m.id !== tempId),
+            persistedItem,
+          ])
+        );
+      }
 
       setConversations((prev) =>
         sortChatsByLatest(
@@ -1790,15 +2116,45 @@ export default function App() {
       moderationStatus.activeMute,
       refreshConversations,
       refreshModerationStatus,
-      selectedUser?.id,
       session?.user?.id,
     ]
+  );
+
+  const handleDismissFailedMessage = useCallback((messageId: string) => {
+    const convId = activeConversationIdRef.current;
+    const recipientId = selectedUserRef.current?.id ?? null;
+    for (const key of [
+      getChatTargetKey(convId, recipientId),
+      convId ? `conv:${convId}` : null,
+      recipientId ? `user:${recipientId}` : null,
+    ]) {
+      if (!key || !failedMessagesByTargetRef.current[key]) continue;
+      const filtered = failedMessagesByTargetRef.current[key].filter(
+        (m) => m.id !== messageId
+      );
+      if (filtered.length > 0) {
+        failedMessagesByTargetRef.current[key] = filtered;
+      } else {
+        delete failedMessagesByTargetRef.current[key];
+      }
+    }
+    setActiveMessages((prev) => prev.filter((m) => m.id !== messageId));
+    setSendError(null);
+  }, []);
+
+  const handleRetryFailedMessage = useCallback(
+    async (msg: ChatMessageItem): Promise<boolean> => {
+      if (!msg.body?.trim()) return false;
+      handleDismissFailedMessage(msg.id);
+      return handleSendMessage(msg.body);
+    },
+    [handleDismissFailedMessage, handleSendMessage]
   );
 
   const handleSendImage = useCallback(
     async (file: File, caption: string): Promise<boolean> => {
       const userId = session?.user?.id;
-      const recipientId = selectedUser?.id ?? null;
+      const recipientId = selectedUserRef.current?.id ?? null;
       const currentConvId = activeConversationIdRef.current;
 
       if (moderationStatus.activeBan) {
@@ -1841,8 +2197,16 @@ export default function App() {
 
       setUploadingImage(false);
 
+      const isStillOnSameTarget = currentConvId
+        ? activeConversationIdRef.current === currentConvId
+        : !activeConversationIdRef.current &&
+          workspaceModeRef.current === 'chat' &&
+          selectedUserRef.current?.id === recipientId;
+
       if (error || !message) {
-        setSendError(error || 'Görsel gönderilemedi.');
+        if (isStillOnSameTarget) {
+          setSendError(error || 'Görsel gönderilemedi.');
+        }
         if (
           error &&
           /ban|susturul|42501|row-level security|mesaj gönderilemez/i.test(
@@ -1862,29 +2226,24 @@ export default function App() {
 
       const persistedItem = mapMessageRecordToItem(message, userId);
 
-      if (activeConversationIdRef.current !== message.conversation_id) {
+      if (
+        isStillOnSameTarget &&
+        activeConversationIdRef.current !== message.conversation_id
+      ) {
         activeConversationIdRef.current = message.conversation_id;
         setActiveConversationId(message.conversation_id);
         saveActiveChatSession(userId, message.conversation_id, recipientId);
         void loadConversationParticipants(message.conversation_id);
       }
 
-      setActiveMessages((prev) => {
-        const existingIndex = prev.findIndex((m) => m.id === persistedItem.id);
-        if (existingIndex !== -1) {
-          const existing = prev[existingIndex];
-          if (!existing.mediaUrl && persistedItem.mediaUrl) {
-            const next = [...prev];
-            next[existingIndex] = {
-              ...existing,
-              mediaUrl: persistedItem.mediaUrl,
-            };
-            return next;
-          }
-          return prev;
-        }
-        return [...prev, persistedItem];
-      });
+      if (
+        isStillOnSameTarget ||
+        activeConversationIdRef.current === message.conversation_id
+      ) {
+        setActiveMessages((prev) =>
+          mergeAndSortMessages([...prev, persistedItem])
+        );
+      }
 
       const imagePreview = persistedItem.body?.trim()
         ? `📷 ${persistedItem.body.trim()}`
@@ -1916,7 +2275,6 @@ export default function App() {
       moderationStatus.activeMute,
       refreshConversations,
       refreshModerationStatus,
-      selectedUser?.id,
       session?.user?.id,
     ]
   );
@@ -2041,6 +2399,12 @@ export default function App() {
         };
       }
 
+      userSelectedChatRef.current = true;
+      chatSelectionSeqRef.current += 1;
+      historyLoadSeqRef.current += 1;
+      olderLoadSeqRef.current += 1;
+
+      selectedUserRef.current = null;
       setSelectedUser(null);
       workspaceModeRef.current = 'group';
       setWorkspaceMode('group');
@@ -2056,6 +2420,8 @@ export default function App() {
       setSendError(null);
       setMessagesError(null);
       setMessagesLoading(false);
+      setHasMoreMessages(false);
+      setLoadingOlderMessages(false);
       setActiveMessages([]);
       activeConversationIdRef.current = res.conversationId;
       setActiveConversationId(res.conversationId);
@@ -2347,6 +2713,8 @@ export default function App() {
           typingText={typingText}
           typingUsers={activeTypingUsers}
           messages={activeMessages}
+          hasMoreMessages={hasMoreMessages}
+          loadingOlderMessages={loadingOlderMessages}
           messagesLoading={messagesLoading}
           messagesError={messagesError}
           sendError={sendError}
@@ -2357,6 +2725,9 @@ export default function App() {
           onlineUserIds={onlineUserIds}
           onSendMessage={handleSendMessage}
           onSendImage={handleSendImage}
+          onLoadOlderMessages={handleLoadOlderMessages}
+          onRetryFailedMessage={handleRetryFailedMessage}
+          onDismissFailedMessage={handleDismissFailedMessage}
           onEditMessage={handleEditMessage}
           onDeleteMessage={handleDeleteMessage}
           onReportMessage={
