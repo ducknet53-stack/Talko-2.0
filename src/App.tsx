@@ -2133,6 +2133,19 @@ export default function App() {
     return map;
   }, [directoryUsers, groupParticipants, ownProfile]);
 
+  const activeTypingUsers = useMemo<TypingUserInfo[]>(() => {
+    if (targetIsBanned) return [];
+    return Object.entries(typingUsersById).map(([id, info]) => ({
+      id,
+      displayName: info.displayName,
+    }));
+  }, [targetIsBanned, typingUsersById]);
+
+  const typingText = formatTypingIndicator({
+    mode: workspaceMode,
+    typingUsers: activeTypingUsers,
+  });
+
   if (authLoading) {
     return (
       <div className="h-dvh w-full flex flex-col items-center justify-center gap-3 bg-slate-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100">
@@ -2225,17 +2238,6 @@ export default function App() {
           now: nowTick,
         })
       : null;
-  const activeTypingUsers = useMemo<TypingUserInfo[]>(() => {
-    if (targetIsBanned) return [];
-    return Object.entries(typingUsersById).map(([id, info]) => ({
-      id,
-      displayName: info.displayName,
-    }));
-  }, [targetIsBanned, typingUsersById]);
-  const typingText = formatTypingIndicator({
-    mode: workspaceMode,
-    typingUsers: activeTypingUsers,
-  });
   const resolvedTargetTitle =
     workspaceMode === 'group'
       ? (activeGroupDetails && activeGroupDetails.id === activeConversationId
