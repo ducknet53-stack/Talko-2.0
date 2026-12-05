@@ -35,6 +35,10 @@ import {
   validateImageFile,
 } from '../lib/media';
 import { formatModerationDateTime } from '../lib/moderation';
+import {
+  formatTypingBubbleLabel,
+  type TypingUserInfo,
+} from '../lib/presence';
 import type {
   ActiveMuteInfo,
   ChatMessageItem,
@@ -89,6 +93,7 @@ interface ChatWorkspaceProps {
   verifiedBadgeUrl?: string | null;
   activeMute?: ActiveMuteInfo | null;
   typingText?: string | null;
+  typingUsers?: TypingUserInfo[];
   messages: ChatMessageItem[];
   messagesLoading?: boolean;
   messagesError?: string | null;
@@ -197,6 +202,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   verifiedBadgeUrl = null,
   activeMute = null,
   typingText = null,
+  typingUsers = [],
   messages,
   messagesLoading = false,
   messagesError = null,
@@ -250,6 +256,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [submittingReport, setSubmittingReport] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const emojiButtonRef = useRef<HTMLButtonElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -413,7 +420,19 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   );
 
   useEffect(() => {
+    const handleVisibilityOrHide = () => {
+      if (document.visibilityState === 'hidden') {
+        stopTyping();
+      }
+    };
+    const handlePageHide = () => {
+      stopTyping();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrHide);
+    window.addEventListener('pagehide', handlePageHide);
     return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrHide);
+      window.removeEventListener('pagehide', handlePageHide);
       stopTyping();
       cancelLongPress();
       if (copiedTimerRef.current !== null) {
@@ -577,11 +596,32 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     adjustTextareaHeight();
   }, [draft, adjustTextareaHeight]);
 
+  const visibleTypingUsers = targetIsBanned ? [] : typingUsers;
+  const typingBubbleSignature = visibleTypingUsers
+    .map((u) => u.id)
+    .join(',');
+  const groupTypingLabel =
+    mode === 'group' ? formatTypingBubbleLabel(visibleTypingUsers) : null;
+
   useEffect(() => {
     if (messages.length > 0) {
       scrollEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
   }, [messages.length]);
+
+  useEffect(() => {
+    if (!typingBubbleSignature) return;
+    const viewport = scrollViewportRef.current;
+    if (!viewport) return;
+    const distanceFromBottom =
+      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+    if (distanceFromBottom < 140) {
+      scrollEndRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'end',
+      });
+    }
+  }, [typingBubbleSignature]);
 
   const handleInsertEmoji = useCallback(
     (emoji: string) => {
@@ -1192,6 +1232,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
       {/* Scrollable Message Viewport */}
       <div
+        ref={scrollViewportRef}
         onScroll={() => {
           cancelLongPress();
           if (
@@ -1214,7 +1255,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           </div>
         )}
 
-        <div className="w-full max-w-3xl mx-auto flex-1 flex flex-col gap-3 min-w-0">
+        <div className="w-full max-w-3xl mx-auto flex-1 flex flex-col gap-2.5 min-w-0">
           {messagesLoading ? (
             <div className="flex-1 flex flex-col items-center justify-center gap-2 py-8 text-gray-500 dark:text-gray-400">
               <Loader2 className="w-5 h-5 animate-spin text-[#0066FF] dark:text-blue-400" />
@@ -1225,15 +1266,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{messagesError}</span>
             </div>
-          ) : messages.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center py-8">
-              <p className="text-sm text-gray-400 dark:text-gray-500 text-center max-w-xs">
-                Sohbet başlatmak için aşağıdan mesaj yazın veya fotoğraf
-                gönderin.
-              </p>
-            </div>
           ) : (
-            <div className="flex flex-col gap-2.5 min-w-0">
+            <>
+              {messages.length === 0 ? (
+                <div className="flex-1 flex items-center justify-center py-8">
+                  <p className="text-sm text-gray-400 dark:text-gray-500 text-center max-w-xs">
+                    Sohbet başlatmak için aşağıdan mesaj yazın veya fotoğraf
+                    gönderin.
+                  </p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2.5 min-w-0">
               {messages.map((msg) => {
                 const {
                   isOutgoing,
@@ -1584,8 +1627,57 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   </div>
                 );
               })}
+                </div>
+              )}
+
+              {visibleTypingUsers.length > 0 && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  aria-label={typingText || 'Yazıyor'}
+                  className="flex w-full min-w-0 items-end gap-2 justify-start"
+                >
+                  {mode === 'group' && (
+                    <div className="flex items-center -space-x-2 shrink-0 mb-0.5">
+                      {visibleTypingUsers.slice(0, 3).map((typer) => {
+                        const participant = participantsById?.[typer.id];
+                        return (
+                          <div
+                            key={typer.id}
+                            className="w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center shrink-0 overflow-hidden ring-2 ring-slate-50 dark:ring-gray-950"
+                          >
+                            <UserAvatar
+                              src={participant?.avatarUrl}
+                              alt={typer.displayName}
+                              iconClassName="w-3.5 h-3.5"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="max-w-[78%] md:max-w-[65%] min-w-0 rounded-2xl rounded-bl-sm bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700 shadow-sm px-3.5 py-2.5">
+                    {mode === 'group' && groupTypingLabel && (
+                      <p className="text-[11px] font-semibold text-[#0066FF] dark:text-blue-400 leading-snug mb-1.5 break-words [overflow-wrap:anywhere]">
+                        {groupTypingLabel}
+                      </p>
+                    )}
+
+                    <div
+                      aria-hidden="true"
+                      className="inline-flex items-center gap-1.5 py-0.5"
+                    >
+                      <span className="w-2 h-2 rounded-full bg-[#0066FF] dark:bg-blue-400 talko-typing-dot talko-typing-dot-1" />
+                      <span className="w-2 h-2 rounded-full bg-[#0066FF] dark:bg-blue-400 talko-typing-dot talko-typing-dot-2" />
+                      <span className="w-2 h-2 rounded-full bg-[#0066FF] dark:bg-blue-400 talko-typing-dot talko-typing-dot-3" />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div ref={scrollEndRef} />
-            </div>
+            </>
           )}
         </div>
       </div>

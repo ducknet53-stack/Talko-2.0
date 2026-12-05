@@ -101,6 +101,22 @@ export function formatTypingIndicator(params: {
   return 'Birden fazla kişi yazıyor…';
 }
 
+export function formatTypingBubbleLabel(
+  typingUsers: TypingUserInfo[]
+): string | null {
+  if (typingUsers.length === 0) return null;
+
+  if (typingUsers.length === 1) {
+    return `${typingUsers[0].displayName} yazıyor`;
+  }
+
+  if (typingUsers.length === 2) {
+    return `${typingUsers[0].displayName} ve ${typingUsers[1].displayName} yazıyor`;
+  }
+
+  return `${typingUsers[0].displayName}, ${typingUsers[1].displayName} ve ${typingUsers.length - 2} kişi daha yazıyor`;
+}
+
 export function buildTypingChannelTopic(params: {
   mode: 'chat' | 'group';
   currentUserId: string;

@@ -42,6 +42,7 @@ import {
   buildTypingChannelTopic,
   formatLastSeenStatus,
   formatTypingIndicator,
+  type TypingUserInfo,
 } from './lib/presence';
 import {
   fetchDirectoryProfiles,
@@ -198,6 +199,7 @@ export default function App() {
   const accessTokenRef = useRef<string | null>(null);
   const presenceChannelRef = useRef<RealtimeChannel | null>(null);
   const typingChannelRef = useRef<RealtimeChannel | null>(null);
+  const typingChannelConversationIdRef = useRef<string | null>(null);
   const refreshSeqRef = useRef(0);
   const wasBannedRef = useRef(false);
 
@@ -801,6 +803,12 @@ export default function App() {
               selectedUserRef.current &&
               hydratedRecord.sender_id === selectedUserRef.current.id
             ) {
+              setTypingUsersById((prev) => {
+                if (!(hydratedRecord.sender_id in prev)) return prev;
+                const next = { ...prev };
+                delete next[hydratedRecord.sender_id];
+                return next;
+              });
               activeConversationIdRef.current = hydratedRecord.conversation_id;
               setActiveConversationId(hydratedRecord.conversation_id);
               saveActiveChatSession(
@@ -1312,6 +1320,7 @@ export default function App() {
 
     if (!client || !userId || !typingTopic) {
       typingChannelRef.current = null;
+      typingChannelConversationIdRef.current = null;
       return;
     }
 
@@ -1322,6 +1331,7 @@ export default function App() {
       },
     });
     typingChannelRef.current = typingChannel;
+    typingChannelConversationIdRef.current = activeConversationId;
 
     typingChannel
       .on('broadcast', { event: 'typing' }, ({ payload }) => {
@@ -1405,6 +1415,7 @@ export default function App() {
       active = false;
       if (typingChannelRef.current === typingChannel) {
         typingChannelRef.current = null;
+        typingChannelConversationIdRef.current = null;
       }
       setTypingUsersById({});
       void client.removeChannel(typingChannel);
@@ -1452,7 +1463,9 @@ export default function App() {
       event: 'typing',
       payload: {
         senderId: userId,
-        conversationId: activeConversationIdRef.current,
+        conversationId:
+          typingChannelConversationIdRef.current ??
+          activeConversationIdRef.current,
         isTyping,
       },
     });
@@ -2212,15 +2225,17 @@ export default function App() {
           now: nowTick,
         })
       : null;
-  const typingText = targetIsBanned
-    ? null
-    : formatTypingIndicator({
-        mode: workspaceMode,
-        typingUsers: Object.entries(typingUsersById).map(([id, info]) => ({
-          id,
-          displayName: info.displayName,
-        })),
-      });
+  const activeTypingUsers = useMemo<TypingUserInfo[]>(() => {
+    if (targetIsBanned) return [];
+    return Object.entries(typingUsersById).map(([id, info]) => ({
+      id,
+      displayName: info.displayName,
+    }));
+  }, [targetIsBanned, typingUsersById]);
+  const typingText = formatTypingIndicator({
+    mode: workspaceMode,
+    typingUsers: activeTypingUsers,
+  });
   const resolvedTargetTitle =
     workspaceMode === 'group'
       ? (activeGroupDetails && activeGroupDetails.id === activeConversationId
@@ -2328,6 +2343,7 @@ export default function App() {
           verifiedBadgeUrl={verifiedBadgeUrl}
           activeMute={moderationStatus.activeMute}
           typingText={typingText}
+          typingUsers={activeTypingUsers}
           messages={activeMessages}
           messagesLoading={messagesLoading}
           messagesError={messagesError}

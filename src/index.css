@@ -95,6 +95,37 @@
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Continuous three-dot typing indicator wave animation */
+@keyframes talko-typing-dot {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0) scale(0.85);
+    opacity: 0.4;
+  }
+  30% {
+    transform: translateY(-4px) scale(1.05);
+    opacity: 1;
+  }
+}
+
+.talko-typing-dot {
+  animation: talko-typing-dot 1.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.talko-typing-dot-1 {
+  animation-delay: 0ms;
+}
+
+.talko-typing-dot-2 {
+  animation-delay: 180ms;
+}
+
+.talko-typing-dot-3 {
+  animation-delay: 360ms;
+}
+
 /* Respect reduced motion across all transitions */
 @media (prefers-reduced-motion: reduce) {
   *,
