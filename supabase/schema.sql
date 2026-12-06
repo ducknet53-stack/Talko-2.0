@@ -1788,6 +1788,7 @@ $$;
 revoke all on function public.is_dm_recipient_banned(uuid, uuid) from public;
 grant execute on function public.is_dm_recipient_banned(uuid, uuid) to authenticated;
 
+drop function if exists public.list_directory_profiles();
 create or replace function public.list_directory_profiles()
 returns table (
   id uuid,
@@ -2762,6 +2763,7 @@ revoke all on function public.get_my_moderation_status() from public;
 grant execute on function public.get_my_moderation_status() to authenticated;
 
 -- Yetkili kullanıcı listesi (admin e-posta görür, moderatör yalnızca moderasyon alanlarını görür)
+drop function if exists public.staff_list_users(text);
 create or replace function public.staff_list_users(
   p_search text default null
 )
