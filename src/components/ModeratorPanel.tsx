@@ -43,6 +43,7 @@ import type {
   StaffManagedUser,
   UserRole,
 } from '../types/talko';
+import { OfficialBadge } from './OfficialBadge';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -574,7 +575,7 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
                 <div className="space-y-2.5">
                   {users.map((u) => {
                     const isSelf = u.id === currentUserId;
-                    const isRegularUser = u.role === 'user';
+                    const isRegularUser = u.role === 'user' && !u.isOfficial;
                     const isMuted = Boolean(u.activeMuteId);
                     const isBanned = Boolean(u.activeBanId);
 
@@ -597,11 +598,20 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
                               <span className="font-semibold text-sm text-gray-900 dark:text-white">
                                 {u.displayName}
                               </span>
-                              <VerifiedBadge
-                                isVerified={u.isVerified}
-                                badgeUrl={verifiedBadgeUrl}
-                                size="sm"
-                              />
+                              {u.isOfficial ? (
+                                <OfficialBadge isOfficial size="sm" />
+                              ) : (
+                                <VerifiedBadge
+                                  isVerified={u.isVerified}
+                                  badgeUrl={verifiedBadgeUrl}
+                                  size="sm"
+                                />
+                              )}
+                              {u.isOfficial && (
+                                <span className="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-[#0066FF] dark:text-blue-300 text-[10px] font-bold">
+                                  Resmî Hesap
+                                </span>
+                              )}
                               {u.role === 'admin' && (
                                 <span className="px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-900/50 text-[#0066FF] dark:text-blue-300 text-[10px] font-bold">
                                   Yönetici

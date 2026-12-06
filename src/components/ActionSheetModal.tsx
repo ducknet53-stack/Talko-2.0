@@ -8,12 +8,14 @@ import {
   X,
 } from 'lucide-react';
 import type { ModalKind, UserDirectoryItem } from '../types/talko';
+import { OfficialBadge } from './OfficialBadge';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
 
 interface ActionSheetModalProps {
   modal: ModalKind;
   users: UserDirectoryItem[];
+  viewerIsOfficial?: boolean;
   verifiedBadgeUrl?: string | null;
   onClose: () => void;
   onCreateGroup: (params: {
@@ -25,6 +27,7 @@ interface ActionSheetModalProps {
 export const ActionSheetModal: React.FC<ActionSheetModalProps> = ({
   modal,
   users,
+  viewerIsOfficial = false,
   verifiedBadgeUrl = null,
   onClose,
   onCreateGroup,
@@ -55,15 +58,20 @@ export const ActionSheetModal: React.FC<ActionSheetModalProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [modal, onClose, submitting]);
 
+  const selectableUsers = useMemo(
+    () => (viewerIsOfficial ? users : users.filter((u) => !u.isOfficial)),
+    [users, viewerIsOfficial]
+  );
+
   const normalizedSearch = memberSearch.trim().toLocaleLowerCase('tr-TR');
   const filteredUsers = useMemo(() => {
-    if (!normalizedSearch) return users;
-    return users.filter(
+    if (!normalizedSearch) return selectableUsers;
+    return selectableUsers.filter(
       (u) =>
         u.displayName.toLocaleLowerCase('tr-TR').includes(normalizedSearch) ||
         u.username.toLocaleLowerCase('tr-TR').includes(normalizedSearch)
     );
-  }, [users, normalizedSearch]);
+  }, [selectableUsers, normalizedSearch]);
 
   if (!modal) return null;
 
@@ -214,7 +222,7 @@ export const ActionSheetModal: React.FC<ActionSheetModalProps> = ({
               </div>
 
               <div className="max-h-56 overflow-y-auto talko-scroll space-y-1.5 pr-0.5">
-                {users.length === 0 ? (
+                {selectableUsers.length === 0 ? (
                   <p className="text-xs text-gray-500 dark:text-gray-400 text-center py-6">
                     Gruba eklenebilecek başka kayıtlı kullanıcı bulunmuyor.
                   </p>
@@ -251,11 +259,15 @@ export const ActionSheetModal: React.FC<ActionSheetModalProps> = ({
                             <p className="font-semibold text-sm text-gray-900 dark:text-gray-100 truncate">
                               {user.displayName}
                             </p>
-                            <VerifiedBadge
-                              isVerified={user.isVerified}
-                              badgeUrl={verifiedBadgeUrl}
-                              size="xs"
-                            />
+                            {user.isOfficial ? (
+                              <OfficialBadge isOfficial size="xs" />
+                            ) : (
+                              <VerifiedBadge
+                                isVerified={user.isVerified}
+                                badgeUrl={verifiedBadgeUrl}
+                                size="xs"
+                              />
+                            )}
                           </div>
                           {user.username && (
                             <p className="text-xs text-[#0066FF] dark:text-blue-400 truncate">

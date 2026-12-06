@@ -10,6 +10,7 @@ import {
 import { formatLastSeenStatus } from '../lib/presence';
 import { fetchProfileById } from '../lib/profiles';
 import type { UserDirectoryItem } from '../types/talko';
+import { OfficialBadge } from './OfficialBadge';
 import { PresenceDot } from './PresenceDot';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -128,6 +129,9 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
 
   if (!open || !liveUser) return null;
 
+  const isOfficial = Boolean(
+    liveUser.isOfficial || liveUser.accountType === 'official'
+  );
   const trimmedDisplayName = liveUser.displayName?.trim() || '';
   const trimmedUsername = liveUser.username?.trim() || '';
   const trimmedAbout = liveUser.about?.trim() || '';
@@ -192,11 +196,13 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
                     iconStrokeWidth={1.75}
                   />
                 </div>
-                <PresenceDot
-                  isOnline={statusInfo.isOnline}
-                  size="lg"
-                  className="absolute bottom-0.5 right-0.5"
-                />
+                {!isOfficial && (
+                  <PresenceDot
+                    isOnline={statusInfo.isOnline}
+                    size="lg"
+                    className="absolute bottom-0.5 right-0.5"
+                  />
+                )}
               </div>
             </div>
 
@@ -216,11 +222,15 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
                   <h3 className="font-display text-xl font-bold text-gray-900 dark:text-white break-words [overflow-wrap:anywhere]">
                     {trimmedDisplayName}
                   </h3>
-                  <VerifiedBadge
-                    isVerified={liveUser.isVerified}
-                    badgeUrl={verifiedBadgeUrl}
-                    size="md"
-                  />
+                  {isOfficial ? (
+                    <OfficialBadge isOfficial size="md" />
+                  ) : (
+                    <VerifiedBadge
+                      isVerified={liveUser.isVerified}
+                      badgeUrl={verifiedBadgeUrl}
+                      size="md"
+                    />
+                  )}
                   {liveUser.role === 'admin' && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-900 text-white dark:bg-blue-600">
                       <ShieldCheck className="w-3 h-3" />
@@ -242,23 +252,32 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
                 </p>
               )}
 
-              <p
-                className={`text-xs font-medium inline-flex items-center gap-1.5 ${
-                  statusInfo.isOnline
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-gray-500 dark:text-gray-400'
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`w-2 h-2 rounded-full shrink-0 ${
+              {isOfficial ? (
+                <div className="pt-0.5">
+                  <p className="text-xs font-semibold text-[#0066FF] dark:text-blue-400 inline-flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>Resmî Hesap</span>
+                  </p>
+                </div>
+              ) : (
+                <p
+                  className={`text-xs font-medium inline-flex items-center gap-1.5 ${
                     statusInfo.isOnline
-                      ? 'bg-emerald-500'
-                      : 'bg-gray-400 dark:bg-gray-500'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-gray-500 dark:text-gray-400'
                   }`}
-                />
-                <span>{statusInfo.label}</span>
-              </p>
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      statusInfo.isOnline
+                        ? 'bg-emerald-500'
+                        : 'bg-gray-400 dark:bg-gray-500'
+                    }`}
+                  />
+                  <span>{statusInfo.label}</span>
+                </p>
+              )}
 
               {joinedDateLabel && (
                 <p className="text-xs text-gray-500 dark:text-gray-400">

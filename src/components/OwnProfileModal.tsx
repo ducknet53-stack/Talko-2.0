@@ -20,6 +20,7 @@ import {
   upsertOwnProfile,
 } from '../lib/profiles';
 import type { ProfileRecord, ThemeMode, UserRole } from '../types/talko';
+import { OfficialBadge } from './OfficialBadge';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -32,6 +33,7 @@ interface OwnProfileModalProps {
   profileError: string | null;
   userRole?: UserRole;
   isVerified?: boolean;
+  isOfficial?: boolean;
   verifiedBadgeUrl?: string | null;
   onProfileUpdated: (next: ProfileRecord) => void;
   onOpenStaffPanel?: () => void;
@@ -49,6 +51,7 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
   profileError,
   userRole,
   isVerified,
+  isOfficial,
   verifiedBadgeUrl,
   onProfileUpdated,
   onOpenStaffPanel,
@@ -90,6 +93,9 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
 
   if (!open) return null;
 
+  const effectiveOfficial = Boolean(
+    isOfficial ?? (profile?.is_official || profile?.account_type === 'official')
+  );
   const shownName = profile?.display_name || 'Profil';
   const shownUsername = profile?.username ? `@${profile.username}` : '';
 
@@ -359,12 +365,18 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                       type="text"
                       required
                       maxLength={24}
+                      disabled={effectiveOfficial}
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
                       placeholder="kullanici_adi"
-                      className="w-full h-11 pl-8 pr-3.5 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:border-transparent outline-none transition-all"
+                      className="w-full h-11 pl-8 pr-3.5 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:border-transparent outline-none transition-all disabled:opacity-60 disabled:cursor-not-allowed"
                     />
                   </div>
+                  {effectiveOfficial && (
+                    <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                      Resmî hesap kullanıcı adı (@talko) değiştirilemez.
+                    </p>
+                  )}
                 </div>
 
                 <div className="space-y-1">
@@ -414,11 +426,15 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                   <p className="font-display text-lg font-bold text-gray-900 dark:text-white break-words [overflow-wrap:anywhere]">
                     {shownName}
                   </p>
-                  <VerifiedBadge
-                    isVerified={isVerified ?? profile?.is_verified}
-                    badgeUrl={verifiedBadgeUrl}
-                    size="md"
-                  />
+                  {effectiveOfficial ? (
+                    <OfficialBadge isOfficial size="md" />
+                  ) : (
+                    <VerifiedBadge
+                      isVerified={isVerified ?? profile?.is_verified}
+                      badgeUrl={verifiedBadgeUrl}
+                      size="md"
+                    />
+                  )}
                   {(userRole ?? profile?.role) === 'admin' && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-900 text-white dark:bg-blue-600">
                       <ShieldCheck className="w-3 h-3" />
@@ -432,6 +448,11 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                     </span>
                   )}
                 </div>
+                {effectiveOfficial && (
+                  <p className="text-xs font-semibold text-[#0066FF] dark:text-blue-400">
+                    Resmî Hesap
+                  </p>
+                )}
                 {shownUsername && (
                   <p className="text-sm font-medium text-[#0066FF] dark:text-blue-400 break-words [overflow-wrap:anywhere]">
                     {shownUsername}

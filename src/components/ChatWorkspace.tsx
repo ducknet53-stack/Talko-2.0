@@ -18,6 +18,7 @@ import {
   ImageOff,
   ImagePlus,
   Loader2,
+  Lock,
   MessageSquarePlus,
   MoreVertical,
   Pencil,
@@ -51,6 +52,7 @@ import {
   MessageReadersModal,
   type MessageReaderEntry,
 } from './MessageReadersModal';
+import { OfficialBadge } from './OfficialBadge';
 import { PresenceDot } from './PresenceDot';
 import { TalkoLogo } from './TalkoLogo';
 import { UserAvatar } from './UserAvatar';
@@ -91,6 +93,8 @@ interface ChatWorkspaceProps {
   targetIsOnline?: boolean;
   targetIsVerified?: boolean;
   targetIsBanned?: boolean;
+  targetIsOfficial?: boolean;
+  viewerIsOfficial?: boolean;
   verifiedBadgeUrl?: string | null;
   activeMute?: ActiveMuteInfo | null;
   typingText?: string | null;
@@ -205,6 +209,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   targetIsOnline = false,
   targetIsVerified = false,
   targetIsBanned = false,
+  targetIsOfficial = false,
+  viewerIsOfficial = false,
   verifiedBadgeUrl = null,
   activeMute = null,
   typingText = null,
@@ -489,7 +495,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   ]);
 
   const isMuted = Boolean(activeMute);
-  const isComposerBlocked = isMuted || targetIsBanned;
+  const isOfficialReadOnly =
+    mode === 'chat' &&
+    Boolean(targetIsOfficial) &&
+    !targetIsBanned &&
+    !viewerIsOfficial;
+  const isComposerBlocked = isMuted || targetIsBanned || isOfficialReadOnly;
 
   useEffect(() => {
     if (!isComposerBlocked) return;
@@ -613,7 +624,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     adjustTextareaHeight();
   }, [draft, adjustTextareaHeight]);
 
-  const visibleTypingUsers = targetIsBanned ? [] : typingUsers;
+  const visibleTypingUsers =
+    targetIsBanned || isOfficialReadOnly ? [] : typingUsers;
   const typingBubbleSignature = visibleTypingUsers
     .map((u) => u.id)
     .join(',');
@@ -1186,7 +1198,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     iconStrokeWidth={1.85}
                   />
                 </div>
-                {mode === 'chat' && (
+                {mode === 'chat' && !targetIsOfficial && (
                   <PresenceDot
                     isOnline={targetIsOnline}
                     size="xs"
@@ -1200,15 +1212,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <h2 className="font-semibold text-sm sm:text-base text-gray-900 dark:text-white leading-tight truncate">
                     {resolvedTitle}
                   </h2>
-                  {mode === 'chat' && (
-                    <VerifiedBadge
-                      isVerified={targetIsVerified}
-                      badgeUrl={verifiedBadgeUrl}
-                      size="sm"
-                    />
-                  )}
+                  {mode === 'chat' &&
+                    (targetIsOfficial ? (
+                      <OfficialBadge isOfficial size="sm" />
+                    ) : (
+                      <VerifiedBadge
+                        isVerified={targetIsVerified}
+                        badgeUrl={verifiedBadgeUrl}
+                        size="sm"
+                      />
+                    ))}
                 </div>
-                {typingText ? (
+                {mode === 'chat' && targetIsOfficial ? (
+                  <p className="text-xs font-semibold text-[#0066FF] dark:text-blue-400 truncate">
+                    Resmî Hesap
+                  </p>
+                ) : typingText ? (
                   <p className="text-xs text-[#0066FF] dark:text-blue-400 font-medium truncate">
                     {typingText}
                   </p>
@@ -1243,7 +1262,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     iconStrokeWidth={1.85}
                   />
                 </div>
-                {mode === 'chat' && !targetIsBanned && (
+                {mode === 'chat' && !targetIsBanned && !targetIsOfficial && (
                   <PresenceDot
                     isOnline={targetIsOnline}
                     size="xs"
@@ -1257,15 +1276,23 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <h2 className="font-semibold text-sm sm:text-base text-gray-900 dark:text-white leading-tight truncate">
                     {resolvedTitle}
                   </h2>
-                  {mode === 'chat' && !targetIsBanned && (
-                    <VerifiedBadge
-                      isVerified={targetIsVerified}
-                      badgeUrl={verifiedBadgeUrl}
-                      size="sm"
-                    />
-                  )}
+                  {mode === 'chat' &&
+                    !targetIsBanned &&
+                    (targetIsOfficial ? (
+                      <OfficialBadge isOfficial size="sm" />
+                    ) : (
+                      <VerifiedBadge
+                        isVerified={targetIsVerified}
+                        badgeUrl={verifiedBadgeUrl}
+                        size="sm"
+                      />
+                    ))}
                 </div>
-                {typingText && !targetIsBanned ? (
+                {mode === 'chat' && !targetIsBanned && targetIsOfficial ? (
+                  <p className="text-xs font-semibold text-[#0066FF] dark:text-blue-400 truncate">
+                    Resmî Hesap
+                  </p>
+                ) : typingText && !targetIsBanned ? (
                   <p className="text-xs text-[#0066FF] dark:text-blue-400 font-medium truncate">
                     {typingText}
                   </p>
@@ -1360,8 +1387,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               {messages.length === 0 ? (
                 <div className="flex-1 flex items-center justify-center py-8">
                   <p className="text-sm text-gray-400 dark:text-gray-500 text-center max-w-xs">
-                    Sohbet başlatmak için aşağıdan mesaj yazın veya fotoğraf
-                    gönderin.
+                    {isOfficialReadOnly
+                      ? 'Talko resmî hesabından henüz bir mesaj yok.'
+                      : 'Sohbet başlatmak için aşağıdan mesaj yazın veya fotoğraf gönderin.'}
                   </p>
                 </div>
               ) : (
@@ -1577,11 +1605,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             }`}
                           >
                             <span className="truncate">{senderLabel}</span>
-                            <VerifiedBadge
-                              isVerified={groupSender?.isVerified}
-                              badgeUrl={verifiedBadgeUrl}
-                              size="xs"
-                            />
+                            {groupSender?.isOfficial ? (
+                              <OfficialBadge isOfficial size="xs" />
+                            ) : (
+                              <VerifiedBadge
+                                isVerified={groupSender?.isVerified}
+                                badgeUrl={verifiedBadgeUrl}
+                                size="xs"
+                              />
+                            )}
                           </div>
                         )}
 
@@ -1981,126 +2013,179 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           </div>
         )}
 
-        <form
-          onSubmit={(e) => void handleSubmit(e)}
-          className="relative w-full max-w-3xl mx-auto flex items-end gap-1.5 sm:gap-2 min-w-0"
-        >
-          {/* Emoji Picker Popover */}
-          <EmojiPicker
-            open={emojiOpen}
-            onSelectEmoji={handleInsertEmoji}
-            onClose={() => setEmojiOpen(false)}
-            anchorRef={emojiButtonRef}
-          />
-
-          <button
-            ref={emojiButtonRef}
-            type="button"
-            onClick={() => setEmojiOpen((prev) => !prev)}
-            aria-label="Emoji seç"
-            aria-expanded={emojiOpen}
-            disabled={isComposerBlocked || uploadingImage}
-            className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-              emojiOpen
-                ? 'bg-blue-50 dark:bg-blue-950/60 text-[#0066FF] dark:text-blue-400'
-                : 'text-gray-500 hover:text-[#0066FF] dark:text-gray-400 dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800'
-            }`}
+        {isOfficialReadOnly ? (
+          <div
+            aria-disabled="true"
+            className="relative w-full max-w-3xl mx-auto flex items-center gap-1.5 sm:gap-2 min-w-0 select-none"
           >
-            <Smile className="w-5 h-5" />
-          </button>
+            <button
+              type="button"
+              disabled
+              tabIndex={-1}
+              aria-label="Emoji seç (devre dışı)"
+              className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 text-gray-400 dark:text-gray-500 opacity-45 cursor-not-allowed pointer-events-none"
+            >
+              <Smile className="w-5 h-5" />
+            </button>
 
-          {onSendImage && !editingMessage && (
-            <>
-              <input
-                ref={imageInputRef}
-                type="file"
-                accept={ALLOWED_IMAGE_ACCEPT}
-                onChange={handlePickImage}
-                className="hidden"
-                aria-label="Fotoğraf seç"
-              />
+            {onSendImage && (
               <button
                 type="button"
-                onClick={() => imageInputRef.current?.click()}
-                disabled={
-                  isComposerBlocked || uploadingImage || sending || savingEdit
-                }
-                aria-label="Fotoğraf ekle"
-                title={`Fotoğraf gönder (En fazla ${MAX_IMAGE_SIZE_LABEL})`}
-                className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-gray-500 hover:text-[#0066FF] dark:text-gray-400 dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled
+                tabIndex={-1}
+                aria-label="Fotoğraf ekle (devre dışı)"
+                className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center shrink-0 text-gray-400 dark:text-gray-500 opacity-45 cursor-not-allowed pointer-events-none"
               >
                 <ImagePlus className="w-5 h-5" />
               </button>
-            </>
-          )}
+            )}
 
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={draft}
-            onChange={(e) => {
-              const nextValue = e.target.value;
-              setDraft(nextValue);
-              if (!editingMessage && !isComposerBlocked) {
-                signalTyping(nextValue);
+            <div
+              role="textbox"
+              aria-readonly="true"
+              aria-disabled="true"
+              aria-label="Bu hesaba mesaj gönderilemez"
+              className="flex-1 min-w-0 min-h-[44px] bg-gray-100/90 dark:bg-gray-800/80 border border-gray-200/80 dark:border-gray-700/70 rounded-2xl px-4 py-2.5 text-[14px] sm:text-[15px] leading-relaxed text-gray-500 dark:text-gray-400 flex items-center gap-2 select-none pointer-events-none cursor-not-allowed"
+            >
+              <Lock
+                className="w-4 h-4 shrink-0 text-[#0066FF]/75 dark:text-blue-400/80"
+                aria-hidden="true"
+              />
+              <span className="truncate">Bu hesaba mesaj gönderilemez</span>
+            </div>
+
+            <button
+              type="button"
+              disabled
+              tabIndex={-1}
+              aria-label="Mesaj gönder (devre dışı)"
+              className="min-w-[44px] min-h-[44px] p-3 bg-gray-300 dark:bg-gray-700 text-white rounded-full shrink-0 opacity-45 cursor-not-allowed pointer-events-none flex items-center justify-center"
+            >
+              <SendHorizontal className="w-5 h-5" />
+            </button>
+          </div>
+        ) : (
+          <form
+            onSubmit={(e) => void handleSubmit(e)}
+            className="relative w-full max-w-3xl mx-auto flex items-end gap-1.5 sm:gap-2 min-w-0"
+          >
+            {/* Emoji Picker Popover */}
+            <EmojiPicker
+              open={emojiOpen}
+              onSelectEmoji={handleInsertEmoji}
+              onClose={() => setEmojiOpen(false)}
+              anchorRef={emojiButtonRef}
+            />
+
+            <button
+              ref={emojiButtonRef}
+              type="button"
+              onClick={() => setEmojiOpen((prev) => !prev)}
+              aria-label="Emoji seç"
+              aria-expanded={emojiOpen}
+              disabled={isComposerBlocked || uploadingImage}
+              className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                emojiOpen
+                  ? 'bg-blue-50 dark:bg-blue-950/60 text-[#0066FF] dark:text-blue-400'
+                  : 'text-gray-500 hover:text-[#0066FF] dark:text-gray-400 dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800'
+              }`}
+            >
+              <Smile className="w-5 h-5" />
+            </button>
+
+            {onSendImage && !editingMessage && (
+              <>
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept={ALLOWED_IMAGE_ACCEPT}
+                  onChange={handlePickImage}
+                  className="hidden"
+                  aria-label="Fotoğraf seç"
+                />
+                <button
+                  type="button"
+                  onClick={() => imageInputRef.current?.click()}
+                  disabled={
+                    isComposerBlocked || uploadingImage || sending || savingEdit
+                  }
+                  aria-label="Fotoğraf ekle"
+                  title={`Fotoğraf gönder (En fazla ${MAX_IMAGE_SIZE_LABEL})`}
+                  className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-gray-500 hover:text-[#0066FF] dark:text-gray-400 dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <ImagePlus className="w-5 h-5" />
+                </button>
+              </>
+            )}
+
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={draft}
+              onChange={(e) => {
+                const nextValue = e.target.value;
+                setDraft(nextValue);
+                if (!editingMessage && !isComposerBlocked) {
+                  signalTyping(nextValue);
+                }
+              }}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                targetIsBanned
+                  ? 'Bu hesap banlandığı için mesaj gönderemezsiniz.'
+                  : isMuted
+                    ? 'Hesabınız susturulduğu için mesaj gönderemezsiniz.'
+                    : editingMessage
+                      ? editingMessage.isImage
+                        ? 'Fotoğraf açıklamasını düzenleyin...'
+                        : 'Mesajınızı düzenleyin...'
+                      : pendingImage
+                        ? 'Görsele açıklama ekleyin (isteğe bağlı)...'
+                        : 'Mesajınızı yazın...'
               }
-            }}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              targetIsBanned
-                ? 'Bu hesap banlandığı için mesaj gönderemezsiniz.'
-                : isMuted
-                  ? 'Hesabınız susturulduğu için mesaj gönderemezsiniz.'
-                  : editingMessage
-                    ? editingMessage.isImage
-                      ? 'Fotoğraf açıklamasını düzenleyin...'
-                      : 'Mesajınızı düzenleyin...'
-                    : pendingImage
-                      ? 'Görsele açıklama ekleyin (isteğe bağlı)...'
-                      : 'Mesajınızı yazın...'
-            }
-            aria-label={
-              editingMessage ? 'Mesajınızı düzenleyin' : 'Mesajınızı yazın'
-            }
-            dir="auto"
-            disabled={isComposerBlocked || uploadingImage || savingEdit}
-            className="flex-1 min-w-0 min-h-[44px] max-h-32 bg-gray-100 dark:bg-gray-800 border border-transparent rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:outline-none transition-all resize-none overflow-y-auto break-words [overflow-wrap:anywhere] disabled:opacity-60 disabled:cursor-not-allowed"
-          />
+              aria-label={
+                editingMessage ? 'Mesajınızı düzenleyin' : 'Mesajınızı yazın'
+              }
+              dir="auto"
+              disabled={isComposerBlocked || uploadingImage || savingEdit}
+              className="flex-1 min-w-0 min-h-[44px] max-h-32 bg-gray-100 dark:bg-gray-800 border border-transparent rounded-2xl px-4 py-2.5 text-[15px] leading-relaxed text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:outline-none transition-all resize-none overflow-y-auto break-words [overflow-wrap:anywhere] disabled:opacity-60 disabled:cursor-not-allowed"
+            />
 
-          {editingMessage ? (
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                disabled={savingEdit}
-                onClick={handleCancelEdit}
-                className="min-h-[44px] px-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer disabled:opacity-50"
-              >
-                İptal
-              </button>
+            {editingMessage ? (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={savingEdit}
+                  onClick={handleCancelEdit}
+                  className="min-h-[44px] px-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  İptal
+                </button>
+                <button
+                  type="submit"
+                  disabled={!canSaveEdit}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:bg-gray-300 dark:disabled:bg-gray-700 disabled:cursor-not-allowed"
+                >
+                  {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Kaydet</span>
+                </button>
+              </div>
+            ) : (
               <button
                 type="submit"
-                disabled={!canSaveEdit}
-                className="min-h-[44px] px-3.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:bg-gray-300 dark:disabled:bg-gray-700 disabled:cursor-not-allowed"
+                disabled={!canSend}
+                aria-label="Mesaj gönder"
+                className="min-w-[44px] min-h-[44px] p-3 bg-[#0066FF] hover:bg-[#0052CC] text-white rounded-full transition-colors shrink-0 disabled:opacity-50 disabled:bg-gray-300 dark:disabled:bg-gray-700 cursor-pointer disabled:cursor-not-allowed flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
               >
-                {savingEdit && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>Kaydet</span>
+                {sending || uploadingImage ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <SendHorizontal className="w-5 h-5" />
+                )}
               </button>
-            </div>
-          ) : (
-            <button
-              type="submit"
-              disabled={!canSend}
-              aria-label="Mesaj gönder"
-              className="min-w-[44px] min-h-[44px] p-3 bg-[#0066FF] hover:bg-[#0052CC] text-white rounded-full transition-colors shrink-0 disabled:opacity-50 disabled:bg-gray-300 dark:disabled:bg-gray-700 cursor-pointer disabled:cursor-not-allowed flex items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
-            >
-              {sending || uploadingImage ? (
-                <Loader2 className="w-5 h-5 animate-spin" />
-              ) : (
-                <SendHorizontal className="w-5 h-5" />
-              )}
-            </button>
-          )}
-        </form>
+            )}
+          </form>
+        )}
       </footer>
 
       {/* Fullscreen Lightbox Modal */}

@@ -89,6 +89,8 @@ export async function fetchMyModerationStatus(): Promise<{
   const defaultStatus: MyModerationStatus = {
     role: 'user',
     isVerified: false,
+    isOfficial: false,
+    accountType: 'standard',
     verifiedBadgeUrl: null,
     activeBan: null,
     activeMute: null,
@@ -123,6 +125,8 @@ export async function fetchMyModerationStatus(): Promise<{
     const raw = (data ?? {}) as {
       role?: unknown;
       is_verified?: unknown;
+      is_official?: unknown;
+      account_type?: unknown;
       verified_badge_url?: unknown;
       active_ban?: Record<string, unknown> | null;
       active_mute?: Record<string, unknown> | null;
@@ -130,6 +134,8 @@ export async function fetchMyModerationStatus(): Promise<{
 
     const role: UserRole =
       raw.role === 'admin' || raw.role === 'moderator' ? raw.role : 'user';
+    const isOfficial =
+      Boolean(raw.is_official) || raw.account_type === 'official';
 
     const activeBan: ActiveBanInfo | null = raw.active_ban
       ? {
@@ -171,6 +177,8 @@ export async function fetchMyModerationStatus(): Promise<{
       status: {
         role,
         isVerified: Boolean(raw.is_verified),
+        isOfficial,
+        accountType: isOfficial ? 'official' : 'standard',
         verifiedBadgeUrl:
           typeof raw.verified_badge_url === 'string' &&
           raw.verified_badge_url.trim().length > 0
@@ -213,22 +221,27 @@ export async function fetchStaffUsers(
     }
 
     const rows = (data as Array<Record<string, unknown>> | null) ?? [];
-    const users: StaffManagedUser[] = rows.map((row) => ({
-      id: String(row.id ?? ''),
-      username: String(row.username ?? ''),
-      displayName: String(row.display_name ?? ''),
-      avatarUrl:
-        typeof row.avatar_url === 'string' ? row.avatar_url : null,
-      role:
-        row.role === 'admin' || row.role === 'moderator'
-          ? row.role
-          : 'user',
-      isVerified: Boolean(row.is_verified),
-      lastSeenAt:
-        typeof row.last_seen_at === 'string' ? row.last_seen_at : null,
-      createdAt:
-        typeof row.created_at === 'string' ? row.created_at : null,
-      email: typeof row.email === 'string' ? row.email : null,
+    const users: StaffManagedUser[] = rows.map((row) => {
+      const isOfficial =
+        Boolean(row.is_official) || row.account_type === 'official';
+      return {
+        id: String(row.id ?? ''),
+        username: String(row.username ?? ''),
+        displayName: String(row.display_name ?? ''),
+        avatarUrl:
+          typeof row.avatar_url === 'string' ? row.avatar_url : null,
+        role:
+          row.role === 'admin' || row.role === 'moderator'
+            ? row.role
+            : 'user',
+        isVerified: Boolean(row.is_verified),
+        isOfficial,
+        accountType: isOfficial ? 'official' : 'standard',
+        lastSeenAt:
+          typeof row.last_seen_at === 'string' ? row.last_seen_at : null,
+        createdAt:
+          typeof row.created_at === 'string' ? row.created_at : null,
+        email: typeof row.email === 'string' ? row.email : null,
       activeBanId:
         typeof row.active_ban_id === 'string' ? row.active_ban_id : null,
       banReason: typeof row.ban_reason === 'string' ? row.ban_reason : null,
@@ -247,10 +260,11 @@ export async function fetchStaffUsers(
         typeof row.mute_created_at === 'string' ? row.mute_created_at : null,
       muteExpiresAt:
         typeof row.mute_expires_at === 'string' ? row.mute_expires_at : null,
-      muteIsPermanent: Boolean(row.mute_is_permanent),
-      mutedByName:
-        typeof row.muted_by_name === 'string' ? row.muted_by_name : null,
-    }));
+        muteIsPermanent: Boolean(row.mute_is_permanent),
+        mutedByName:
+          typeof row.muted_by_name === 'string' ? row.muted_by_name : null,
+      };
+    });
 
     return { users, error: null };
   } catch (err) {

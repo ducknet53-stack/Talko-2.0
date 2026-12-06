@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { sortChatsByLatest } from '../lib/messages';
 import type { ChatSummary, ProfileRecord, UserRole } from '../types/talko';
+import { OfficialBadge } from './OfficialBadge';
 import { PresenceDot } from './PresenceDot';
 import { TalkoLogo } from './TalkoLogo';
 import { UserAvatar } from './UserAvatar';
@@ -222,13 +223,16 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                           iconClassName="w-5 h-5"
                         />
                       </div>
-                      {!chat.isGroup && chat.otherUserId && !chat.otherIsBanned && (
-                        <PresenceDot
-                          isOnline={Boolean(onlineUserIds?.has(chat.otherUserId))}
-                          size="sm"
-                          className="absolute -bottom-0.5 -right-0.5"
-                        />
-                      )}
+                      {!chat.isGroup &&
+                        chat.otherUserId &&
+                        !chat.otherIsBanned &&
+                        !chat.otherIsOfficial && (
+                          <PresenceDot
+                            isOnline={Boolean(onlineUserIds?.has(chat.otherUserId))}
+                            size="sm"
+                            className="absolute -bottom-0.5 -right-0.5"
+                          />
+                        )}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between mb-0.5 min-w-0">
@@ -242,13 +246,17 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                           >
                             {chat.displayName}
                           </p>
-                          {!chat.isGroup && !chat.otherIsBanned && (
-                            <VerifiedBadge
-                              isVerified={chat.otherIsVerified}
-                              badgeUrl={verifiedBadgeUrl}
-                              size="xs"
-                            />
-                          )}
+                          {!chat.isGroup &&
+                            !chat.otherIsBanned &&
+                            (chat.otherIsOfficial ? (
+                              <OfficialBadge isOfficial size="xs" />
+                            ) : (
+                              <VerifiedBadge
+                                isVerified={chat.otherIsVerified}
+                                badgeUrl={verifiedBadgeUrl}
+                                size="xs"
+                              />
+                            ))}
                           {!chat.isGroup && chat.otherIsBanned && (
                             <span className="text-[11px] font-semibold text-red-600 dark:text-red-400 shrink-0">
                               • Banlı

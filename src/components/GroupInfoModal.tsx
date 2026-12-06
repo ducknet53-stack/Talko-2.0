@@ -26,6 +26,7 @@ import {
   type GroupDetails,
 } from '../lib/messages';
 import type { UserDirectoryItem } from '../types/talko';
+import { OfficialBadge } from './OfficialBadge';
 import { PresenceDot } from './PresenceDot';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -39,6 +40,7 @@ interface GroupInfoModalProps {
   members: UserDirectoryItem[];
   directoryUsers: UserDirectoryItem[];
   onlineUserIds?: Set<string>;
+  viewerIsOfficial?: boolean;
   verifiedBadgeUrl?: string | null;
   currentUserId: string;
   onClose: () => void;
@@ -57,6 +59,7 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
   members,
   directoryUsers,
   onlineUserIds,
+  viewerIsOfficial = false,
   verifiedBadgeUrl = null,
   currentUserId,
   onClose,
@@ -126,13 +129,14 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
     const query = addMemberSearch.trim().toLocaleLowerCase('tr-TR');
     return directoryUsers.filter((u) => {
       if (memberIdsSet.has(u.id)) return false;
+      if (!viewerIsOfficial && u.isOfficial) return false;
       if (!query) return true;
       return (
         u.displayName.toLocaleLowerCase('tr-TR').includes(query) ||
         u.username.toLocaleLowerCase('tr-TR').includes(query)
       );
     });
-  }, [directoryUsers, memberIdsSet, addMemberSearch]);
+  }, [directoryUsers, memberIdsSet, addMemberSearch, viewerIsOfficial]);
 
   if (!open || !conversationId) return null;
 
@@ -557,11 +561,15 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
                                 <p className="font-semibold text-xs text-gray-900 dark:text-gray-100 truncate">
                                   {user.displayName}
                                 </p>
-                                <VerifiedBadge
-                                  isVerified={user.isVerified}
-                                  badgeUrl={verifiedBadgeUrl}
-                                  size="xs"
-                                />
+                                {user.isOfficial ? (
+                                  <OfficialBadge isOfficial size="xs" />
+                                ) : (
+                                  <VerifiedBadge
+                                    isVerified={user.isVerified}
+                                    badgeUrl={verifiedBadgeUrl}
+                                    size="xs"
+                                  />
+                                )}
                               </div>
                               {user.username && (
                                 <p className="text-[11px] text-[#0066FF] dark:text-blue-400 truncate">
@@ -632,22 +640,28 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
                                 iconClassName="w-5 h-5"
                               />
                             </div>
-                            <PresenceDot
-                              isOnline={Boolean(onlineUserIds?.has(member.id))}
-                              size="xs"
-                              className="absolute -bottom-0.5 -right-0.5"
-                            />
+                            {!member.isOfficial && (
+                              <PresenceDot
+                                isOnline={Boolean(onlineUserIds?.has(member.id))}
+                                size="xs"
+                                className="absolute -bottom-0.5 -right-0.5"
+                              />
+                            )}
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5 min-w-0">
                               <p className="font-semibold text-sm text-gray-900 dark:text-gray-100 truncate">
                                 {member.displayName} (Sen)
                               </p>
-                              <VerifiedBadge
-                                isVerified={member.isVerified}
-                                badgeUrl={verifiedBadgeUrl}
-                                size="xs"
-                              />
+                              {member.isOfficial ? (
+                                <OfficialBadge isOfficial size="xs" />
+                              ) : (
+                                <VerifiedBadge
+                                  isVerified={member.isVerified}
+                                  badgeUrl={verifiedBadgeUrl}
+                                  size="xs"
+                                />
+                              )}
                               {isMemberAdmin && (
                                 <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0066FF] dark:text-blue-300 bg-blue-100/80 dark:bg-blue-900/50 px-1.5 py-0.5 rounded-md shrink-0">
                                   <Shield className="w-2.5 h-2.5" />
@@ -676,22 +690,28 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
                                 iconClassName="w-5 h-5"
                               />
                             </div>
-                            <PresenceDot
-                              isOnline={Boolean(onlineUserIds?.has(member.id))}
-                              size="xs"
-                              className="absolute -bottom-0.5 -right-0.5"
-                            />
+                            {!member.isOfficial && (
+                              <PresenceDot
+                                isOnline={Boolean(onlineUserIds?.has(member.id))}
+                                size="xs"
+                                className="absolute -bottom-0.5 -right-0.5"
+                              />
+                            )}
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-1.5 min-w-0">
                               <p className="font-semibold text-sm text-gray-900 dark:text-gray-100 truncate">
                                 {member.displayName}
                               </p>
-                              <VerifiedBadge
-                                isVerified={member.isVerified}
-                                badgeUrl={verifiedBadgeUrl}
-                                size="xs"
-                              />
+                              {member.isOfficial ? (
+                                <OfficialBadge isOfficial size="xs" />
+                              ) : (
+                                <VerifiedBadge
+                                  isVerified={member.isVerified}
+                                  badgeUrl={verifiedBadgeUrl}
+                                  size="xs"
+                                />
+                              )}
                               {isMemberAdmin && (
                                 <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0066FF] dark:text-blue-300 bg-blue-100/80 dark:bg-blue-900/50 px-1.5 py-0.5 rounded-md shrink-0">
                                   <Shield className="w-2.5 h-2.5" />

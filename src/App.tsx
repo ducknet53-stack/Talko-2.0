@@ -70,6 +70,8 @@ import type {
 const DEFAULT_MODERATION_STATUS: MyModerationStatus = {
   role: 'user',
   isVerified: false,
+  isOfficial: false,
+  accountType: 'standard',
   verifiedBadgeUrl: null,
   activeBan: null,
   activeMute: null,
@@ -691,6 +693,10 @@ export default function App() {
                       lastSeenAt: matchedChat.otherLastSeenAt ?? null,
                       role: 'user' as const,
                       isVerified: matchedChat.otherIsVerified ?? false,
+                      isOfficial: matchedChat.otherIsOfficial ?? false,
+                      accountType:
+                        matchedChat.otherAccountType ??
+                        (matchedChat.otherIsOfficial ? 'official' : 'standard'),
                     }
                   : null));
             selectedUserRef.current = matchedUser;
@@ -1318,6 +1324,10 @@ export default function App() {
                     otherAbout: mappedUser.about ?? null,
                     otherLastSeenAt: mappedUser.lastSeenAt ?? null,
                     otherIsVerified: mappedUser.isVerified ?? false,
+                    otherIsOfficial: mappedUser.isOfficial ?? false,
+                    otherAccountType:
+                      mappedUser.accountType ??
+                      (mappedUser.isOfficial ? 'official' : 'standard'),
                   }
                 : chat
             )
@@ -1523,8 +1533,17 @@ export default function App() {
     [activeConversationId, conversations]
   );
 
+  const effectiveIsOfficial = moderationSchemaReady
+    ? moderationStatus.isOfficial
+    : Boolean(ownProfile?.is_official || ownProfile?.account_type === 'official');
+
   const targetIsBanned =
     workspaceMode === 'chat' && Boolean(activeChat?.otherIsBanned);
+
+  const targetIsOfficial =
+    workspaceMode === 'chat' &&
+    !targetIsBanned &&
+    Boolean(selectedUser?.isOfficial ?? activeChat?.otherIsOfficial);
 
   useEffect(() => {
     if (!targetIsBanned || !activeChat?.otherUserId) return;
@@ -1538,7 +1557,14 @@ export default function App() {
 
   const typingTopic = useMemo(() => {
     const userId = session?.user?.id;
-    if (!userId || moderationStatus.activeBan || targetIsBanned) return null;
+    if (
+      !userId ||
+      moderationStatus.activeBan ||
+      targetIsBanned ||
+      (targetIsOfficial && !effectiveIsOfficial)
+    ) {
+      return null;
+    }
     return buildTypingChannelTopic({
       mode: workspaceMode,
       currentUserId: userId,
@@ -1547,10 +1573,12 @@ export default function App() {
     });
   }, [
     activeConversationId,
+    effectiveIsOfficial,
     moderationStatus.activeBan,
     selectedUser?.id,
     session?.user?.id,
     targetIsBanned,
+    targetIsOfficial,
     workspaceMode,
   ]);
 
@@ -1763,6 +1791,10 @@ export default function App() {
               lastSeenAt: chat.otherLastSeenAt ?? null,
               role: 'user' as const,
               isVerified: chat.otherIsVerified ?? false,
+              isOfficial: chat.otherIsOfficial ?? false,
+              accountType:
+                chat.otherAccountType ??
+                (chat.otherIsOfficial ? 'official' : 'standard'),
             }
           : null;
 
@@ -1988,6 +2020,15 @@ export default function App() {
         return false;
       }
 
+      const targetIsOfficialRecipient = Boolean(
+        selectedUserRef.current?.isOfficial ||
+          (currentChat && !currentChat.isGroup && currentChat.otherIsOfficial)
+      );
+      if (targetIsOfficialRecipient && !effectiveIsOfficial) {
+        setSendError('Bu hesaba mesaj gönderilemez.');
+        return false;
+      }
+
       if (!userId || (!currentConvId && !recipientId)) {
         setSendError('Mesaj göndermek için geçerli bir alıcı seçilmelidir.');
         return false;
@@ -2111,6 +2152,7 @@ export default function App() {
     },
     [
       conversations,
+      effectiveIsOfficial,
       loadConversationParticipants,
       moderationStatus.activeBan,
       moderationStatus.activeMute,
@@ -2174,6 +2216,15 @@ export default function App() {
         : null;
       if (currentChat && !currentChat.isGroup && currentChat.otherIsBanned) {
         setSendError('Bu hesap banlandığı için mesaj gönderemezsiniz.');
+        return false;
+      }
+
+      const targetIsOfficialRecipient = Boolean(
+        selectedUserRef.current?.isOfficial ||
+          (currentChat && !currentChat.isGroup && currentChat.otherIsOfficial)
+      );
+      if (targetIsOfficialRecipient && !effectiveIsOfficial) {
+        setSendError('Bu hesaba mesaj gönderilemez.');
         return false;
       }
 
@@ -2270,6 +2321,7 @@ export default function App() {
     },
     [
       conversations,
+      effectiveIsOfficial,
       loadConversationParticipants,
       moderationStatus.activeBan,
       moderationStatus.activeMute,
@@ -2388,6 +2440,15 @@ export default function App() {
         return { ok: false, error: 'Hesabınız banlı olduğu için grup oluşturamazsınız.' };
       }
 
+      if (
+        !effectiveIsOfficial &&
+        params.memberIds.some((id) =>
+          directoryUsers.some((u) => u.id === id && u.isOfficial)
+        )
+      ) {
+        return { ok: false, error: 'Resmî hesap gruplara eklenemez.' };
+      }
+
       const res = await createGroupConversation(params);
       if (res.error || !res.conversationId) {
         if (res.error && /ban|42501|row-level security/i.test(res.error)) {
@@ -2439,6 +2500,8 @@ export default function App() {
       return { ok: true, error: null };
     },
     [
+      directoryUsers,
+      effectiveIsOfficial,
       loadConversationParticipants,
       loadGroupDetails,
       moderationStatus.activeBan,
@@ -2500,12 +2563,12 @@ export default function App() {
   }, [directoryUsers, groupParticipants, ownProfile]);
 
   const activeTypingUsers = useMemo<TypingUserInfo[]>(() => {
-    if (targetIsBanned) return [];
+    if (targetIsBanned || (targetIsOfficial && !effectiveIsOfficial)) return [];
     return Object.entries(typingUsersById).map(([id, info]) => ({
       id,
       displayName: info.displayName,
     }));
-  }, [targetIsBanned, typingUsersById]);
+  }, [effectiveIsOfficial, targetIsBanned, targetIsOfficial, typingUsersById]);
 
   const typingText = formatTypingIndicator({
     mode: workspaceMode,
@@ -2586,18 +2649,21 @@ export default function App() {
       ? (selectedUser?.id ?? activeChat?.otherUserId ?? null)
       : null;
   const targetIsOnline = Boolean(
-    !targetIsBanned && activeTargetUserId && onlineUserIds.has(activeTargetUserId)
+    !targetIsBanned &&
+      !targetIsOfficial &&
+      activeTargetUserId &&
+      onlineUserIds.has(activeTargetUserId)
   );
   const targetIsVerified =
     workspaceMode === 'chat' && !targetIsBanned
       ? Boolean(selectedUser?.isVerified ?? activeChat?.otherIsVerified)
       : false;
   const targetLastSeenAt =
-    workspaceMode === 'chat' && !targetIsBanned
+    workspaceMode === 'chat' && !targetIsBanned && !targetIsOfficial
       ? (selectedUser?.lastSeenAt ?? activeChat?.otherLastSeenAt ?? null)
       : null;
   const dmStatusInfo =
-    workspaceMode === 'chat' && !targetIsBanned
+    workspaceMode === 'chat' && !targetIsBanned && !targetIsOfficial
       ? formatLastSeenStatus({
           isOnline: targetIsOnline,
           lastSeenAt: targetLastSeenAt,
@@ -2617,7 +2683,9 @@ export default function App() {
         : 'Grup sohbeti'
       : targetIsBanned
         ? 'Bu hesap banlandı'
-        : dmStatusInfo?.label;
+        : targetIsOfficial
+          ? 'Resmî Hesap'
+          : dmStatusInfo?.label;
   const resolvedTargetAvatarUrl =
     workspaceMode === 'chat'
       ? (selectedUser?.avatarUrl ?? activeChat?.avatarUrl ?? null)
@@ -2708,6 +2776,8 @@ export default function App() {
           targetIsOnline={targetIsOnline}
           targetIsVerified={targetIsVerified}
           targetIsBanned={targetIsBanned}
+          targetIsOfficial={targetIsOfficial}
+          viewerIsOfficial={effectiveIsOfficial}
           verifiedBadgeUrl={verifiedBadgeUrl}
           activeMute={moderationStatus.activeMute}
           typingText={typingText}
@@ -2770,6 +2840,7 @@ export default function App() {
         members={groupParticipants}
         directoryUsers={directoryUsers}
         onlineUserIds={onlineUserIds}
+        viewerIsOfficial={effectiveIsOfficial}
         verifiedBadgeUrl={verifiedBadgeUrl}
         currentUserId={session.user.id}
         onClose={() => setGroupInfoModalOpen(false)}
@@ -2845,6 +2916,7 @@ export default function App() {
         profileError={ownProfileError}
         userRole={effectiveUserRole}
         isVerified={effectiveIsVerified}
+        isOfficial={effectiveIsOfficial}
         verifiedBadgeUrl={verifiedBadgeUrl}
         onProfileUpdated={setOwnProfile}
         onOpenStaffPanel={
@@ -2860,6 +2932,7 @@ export default function App() {
       <ActionSheetModal
         modal={activeModal}
         users={directoryUsers}
+        viewerIsOfficial={effectiveIsOfficial}
         verifiedBadgeUrl={verifiedBadgeUrl}
         onClose={() => setActiveModal(null)}
         onCreateGroup={handleCreateGroup}

@@ -168,13 +168,13 @@ const LEGACY_PROFILE_SELECT_FIELDS: string =
   'id, username, display_name, about, avatar_url, last_seen_at, created_at, updated_at';
 
 const PROFILE_SELECT_FIELDS: string =
-  'id, username, display_name, about, avatar_url, role, is_verified, last_seen_at, created_at, updated_at';
+  'id, username, display_name, about, avatar_url, role, is_verified, is_official, account_type, last_seen_at, created_at, updated_at';
 
 const LEGACY_DIRECTORY_SELECT_FIELDS: string =
   'id, username, display_name, about, avatar_url, last_seen_at, created_at';
 
 const DIRECTORY_SELECT_FIELDS: string =
-  'id, username, display_name, about, avatar_url, role, is_verified, last_seen_at, created_at';
+  'id, username, display_name, about, avatar_url, role, is_verified, is_official, account_type, last_seen_at, created_at';
 
 function isMissingProfileColumnError(
   error: { code?: string; message?: string } | null | undefined
@@ -184,6 +184,8 @@ function isMissingProfileColumnError(
   return (
     error.code === '42703' ||
     msg.includes('is_verified') ||
+    msg.includes('is_official') ||
+    msg.includes('account_type') ||
     msg.includes('column profiles.role')
   );
 }
@@ -191,6 +193,8 @@ function isMissingProfileColumnError(
 export function mapProfileToDirectoryItem(
   profile: ProfileRecord
 ): UserDirectoryItem {
+  const isOfficial =
+    Boolean(profile.is_official) || profile.account_type === 'official';
   return {
     id: profile.id,
     displayName: profile.display_name,
@@ -202,6 +206,8 @@ export function mapProfileToDirectoryItem(
         ? profile.role
         : 'user',
     isVerified: Boolean(profile.is_verified),
+    isOfficial,
+    accountType: isOfficial ? 'official' : 'standard',
     createdAt: profile.created_at ?? null,
     lastSeenAt: profile.last_seen_at ?? null,
   };

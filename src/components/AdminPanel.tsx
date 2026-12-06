@@ -57,6 +57,7 @@ import type {
   StaffManagedUser,
   UserRole,
 } from '../types/talko';
+import { OfficialBadge } from './OfficialBadge';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -777,7 +778,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <div className="space-y-2.5">
                   {users.map((u) => {
                     const isSelf = u.id === currentUserId;
-                    const isTargetAdmin = u.role === 'admin';
+                    const isTargetProtected = u.role === 'admin' || u.isOfficial;
                     const isBanned = Boolean(u.activeBanId);
                     const isMuted = Boolean(u.activeMuteId);
 
@@ -800,11 +801,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               <span className="font-semibold text-sm text-gray-900 dark:text-white">
                                 {u.displayName}
                               </span>
-                              <VerifiedBadge
-                                isVerified={u.isVerified}
-                                badgeUrl={verifiedBadgeUrl}
-                                size="sm"
-                              />
+                              {u.isOfficial ? (
+                                <OfficialBadge isOfficial size="sm" />
+                              ) : (
+                                <VerifiedBadge
+                                  isVerified={u.isVerified}
+                                  badgeUrl={verifiedBadgeUrl}
+                                  size="sm"
+                                />
+                              )}
+                              {u.isOfficial && (
+                                <span className="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-[#0066FF] dark:text-blue-300 text-[10px] font-bold">
+                                  Resmî Hesap
+                                </span>
+                              )}
                               {u.role === 'admin' && (
                                 <span className="px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-900/50 text-[#0066FF] dark:text-blue-300 text-[10px] font-bold">
                                   Yönetici
@@ -846,23 +856,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                           {/* Blue tick toggle */}
-                          <button
-                            type="button"
-                            disabled={Boolean(actionBusyKey)}
-                            onClick={() => void handleToggleVerified(u)}
-                            className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
-                              u.isVerified
-                                ? 'border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-[#0066FF] dark:text-blue-300'
-                                : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700'
-                            }`}
-                          >
-                            <BadgeCheck className="w-3.5 h-3.5" />
-                            <span>
-                              {u.isVerified ? 'Mavi Tik Kaldır' : 'Mavi Tik Ver'}
-                            </span>
-                          </button>
+                          {!u.isOfficial && (
+                            <button
+                              type="button"
+                              disabled={Boolean(actionBusyKey)}
+                              onClick={() => void handleToggleVerified(u)}
+                              className={`min-h-[34px] px-2.5 py-1 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50 ${
+                                u.isVerified
+                                  ? 'border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-[#0066FF] dark:text-blue-300'
+                                  : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700'
+                              }`}
+                            >
+                              <BadgeCheck className="w-3.5 h-3.5" />
+                              <span>
+                                {u.isVerified ? 'Mavi Tik Kaldır' : 'Mavi Tik Ver'}
+                              </span>
+                            </button>
+                          )}
 
-                          {!isSelf && !isTargetAdmin && (
+                          {!isSelf && !isTargetProtected && (
                             <>
                               {/* Moderator Assign / Revoke */}
                               <button

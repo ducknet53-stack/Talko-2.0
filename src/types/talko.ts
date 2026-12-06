@@ -6,6 +6,8 @@ export type ModalKind = 'new-group' | null;
 
 export type UserRole = 'user' | 'moderator' | 'admin';
 
+export type AccountType = 'standard' | 'official';
+
 export type MessageDeliveryStatus = 'sending' | 'sent' | 'failed';
 
 export type MessageType = 'text' | 'image';
@@ -53,6 +55,8 @@ export interface UserDirectoryItem {
   about?: string | null;
   role?: UserRole;
   isVerified?: boolean;
+  isOfficial?: boolean;
+  accountType?: AccountType;
   createdAt?: string | null;
   lastSeenAt?: string | null;
 }
@@ -65,6 +69,8 @@ export interface ProfileRecord {
   avatar_url: string | null;
   role?: UserRole;
   is_verified?: boolean;
+  is_official?: boolean;
+  account_type?: AccountType;
   verified_at?: string | null;
   verified_by?: string | null;
   last_seen_at?: string | null;
@@ -88,6 +94,8 @@ export interface ChatSummary {
   otherLastSeenAt?: string | null;
   otherIsVerified?: boolean;
   otherIsBanned?: boolean;
+  otherIsOfficial?: boolean;
+  otherAccountType?: AccountType;
   avatarUrl: string | null;
   lastMessagePreview: string | null;
   lastMessageAt: string | null;
@@ -119,6 +127,8 @@ export interface ActiveMuteInfo {
 export interface MyModerationStatus {
   role: UserRole;
   isVerified: boolean;
+  isOfficial: boolean;
+  accountType: AccountType;
   verifiedBadgeUrl: string | null;
   activeBan: ActiveBanInfo | null;
   activeMute: ActiveMuteInfo | null;
@@ -131,6 +141,8 @@ export interface StaffManagedUser {
   avatarUrl: string | null;
   role: UserRole;
   isVerified: boolean;
+  isOfficial: boolean;
+  accountType: AccountType;
   lastSeenAt: string | null;
   createdAt: string | null;
   email: string | null;

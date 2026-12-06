@@ -37,6 +37,8 @@ interface ConversationRpcRow {
   other_last_seen_at?: string | null;
   other_is_verified?: boolean | null;
   other_is_banned?: boolean | null;
+  other_is_official?: boolean | null;
+  other_account_type?: string | null;
   last_message_text: string | null;
   last_message_at: string | null;
   last_message_sender_id: string | null;
@@ -252,7 +254,7 @@ function mapSchemaOrDbError(
     msg.includes('row-level security') ||
     msg.includes('permission denied')
   ) {
-    return 'Bu sohbete şu anda mesaj gönderemezsiniz (ban veya susturma kısıtlaması bulunuyor).';
+    return 'Bu sohbete şu anda mesaj gönderilemez.';
   }
   if (
     msg.includes('banland') ||
@@ -311,6 +313,10 @@ export async function fetchMyConversations(): Promise<{
     const rows = (data as ConversationRpcRow[] | null) ?? [];
     const chats: ChatSummary[] = rows.map((row) => {
       const otherIsBanned = !row.is_group && Boolean(row.other_is_banned);
+      const otherIsOfficial =
+        !row.is_group &&
+        !otherIsBanned &&
+        (Boolean(row.other_is_official) || row.other_account_type === 'official');
       const displayName = row.is_group
         ? row.title?.trim() || 'Grup Sohbeti'
         : row.other_display_name?.trim() ||
@@ -333,6 +339,8 @@ export async function fetchMyConversations(): Promise<{
             ? false
             : Boolean(row.other_is_verified),
         otherIsBanned,
+        otherIsOfficial,
+        otherAccountType: otherIsOfficial ? 'official' : 'standard',
         avatarUrl: row.is_group ? row.avatar_url : row.other_avatar_url,
         lastMessagePreview: row.last_message_text,
         lastMessageAt: formatChatListTime(row.last_message_at),
@@ -1034,7 +1042,7 @@ export async function fetchConversationParticipants(
     const primaryRes = await supabase
       .from('conversation_participants')
       .select(
-        'user_id, joined_at, last_delivered_at, last_read_at, profiles (id, username, display_name, about, avatar_url, role, is_verified, last_seen_at, created_at)'
+        'user_id, joined_at, last_delivered_at, last_read_at, profiles (id, username, display_name, about, avatar_url, role, is_verified, is_official, account_type, last_seen_at, created_at)'
       )
       .eq('conversation_id', conversationId);
 
@@ -1042,6 +1050,8 @@ export async function fetchConversationParticipants(
       if (
         isMissingRpcOrColumnError(primaryRes.error, 'last_delivered_at') ||
         isMissingRpcOrColumnError(primaryRes.error, 'is_verified') ||
+        isMissingRpcOrColumnError(primaryRes.error, 'is_official') ||
+        isMissingRpcOrColumnError(primaryRes.error, 'account_type') ||
         isMissingRpcOrColumnError(primaryRes.error, 'role')
       ) {
         const fallbackRes = await supabase

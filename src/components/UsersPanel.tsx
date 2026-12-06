@@ -16,6 +16,7 @@ import type {
   UserDirectoryItem,
   UserRole,
 } from '../types/talko';
+import { OfficialBadge } from './OfficialBadge';
 import { PresenceDot } from './PresenceDot';
 import { TalkoLogo } from './TalkoLogo';
 import { UserAvatar } from './UserAvatar';
@@ -165,6 +166,7 @@ export const UsersPanel: React.FC<UsersPanelProps> = React.memo(
           ) : filteredUsers.length > 0 ? (
             <div className="space-y-1.5">
               {filteredUsers.map((user) => {
+                const isOfficial = Boolean(user.isOfficial);
                 const statusInfo = formatLastSeenStatus({
                   isOnline: Boolean(onlineUserIds?.has(user.id)),
                   lastSeenAt: user.lastSeenAt,
@@ -186,34 +188,42 @@ export const UsersPanel: React.FC<UsersPanelProps> = React.memo(
                           iconClassName="w-5 h-5"
                         />
                       </div>
-                      <PresenceDot
-                        isOnline={statusInfo.isOnline}
-                        size="sm"
-                        className="absolute -bottom-0.5 -right-0.5"
-                      />
+                      {!isOfficial && (
+                        <PresenceDot
+                          isOnline={statusInfo.isOnline}
+                          size="sm"
+                          className="absolute -bottom-0.5 -right-0.5"
+                        />
+                      )}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1 min-w-0">
                         <p className="font-semibold text-sm text-gray-900 dark:text-gray-100 truncate">
                           {user.displayName}
                         </p>
-                        <VerifiedBadge
-                          isVerified={user.isVerified}
-                          badgeUrl={verifiedBadgeUrl}
-                          size="xs"
-                        />
+                        {isOfficial ? (
+                          <OfficialBadge isOfficial size="xs" />
+                        ) : (
+                          <VerifiedBadge
+                            isVerified={user.isVerified}
+                            badgeUrl={verifiedBadgeUrl}
+                            size="xs"
+                          />
+                        )}
                       </div>
                       <p className="text-xs text-[#0066FF] dark:text-blue-400 truncate">
                         @{user.username}
                       </p>
                       <p
                         className={`text-[11px] font-medium truncate mt-0.5 ${
-                          statusInfo.isOnline
-                            ? 'text-emerald-600 dark:text-emerald-400'
-                            : 'text-gray-500 dark:text-gray-400'
+                          isOfficial
+                            ? 'text-[#0066FF] dark:text-blue-400'
+                            : statusInfo.isOnline
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-gray-500 dark:text-gray-400'
                         }`}
                       >
-                        {statusInfo.label}
+                        {isOfficial ? 'Resmî Hesap' : statusInfo.label}
                       </p>
                     </div>
                     <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />
