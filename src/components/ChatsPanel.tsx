@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import {
   AlertCircle,
   Loader2,
+  Megaphone,
   MessageCircle,
   MessageSquarePlus,
   Plus,
@@ -26,6 +27,7 @@ interface ChatsPanelProps {
   error?: string | null;
   ownProfile: ProfileRecord | null;
   userRole?: UserRole;
+  canSendAnnouncements?: boolean;
   verifiedBadgeUrl?: string | null;
   searchQuery: string;
   onSearchChange: (value: string) => void;
@@ -33,6 +35,7 @@ interface ChatsPanelProps {
   onOpenNewGroup: () => void;
   onOpenOwnProfile: () => void;
   onOpenStaffPanel?: () => void;
+  onOpenAnnouncementPanel?: () => void;
   onSelectChat: (chat: ChatSummary) => void;
 }
 
@@ -45,6 +48,7 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
     error = null,
     ownProfile,
     userRole = 'user',
+    canSendAnnouncements = false,
     verifiedBadgeUrl = null,
     searchQuery,
     onSearchChange,
@@ -52,6 +56,7 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
     onOpenNewGroup,
     onOpenOwnProfile,
     onOpenStaffPanel,
+    onOpenAnnouncementPanel,
     onSelectChat,
   }) => {
     const normalizedQuery = searchQuery.trim().toLocaleLowerCase('tr-TR');
@@ -87,6 +92,19 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
           <TalkoLogo size={28} showWordmark />
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {canSendAnnouncements && onOpenAnnouncementPanel && (
+              <button
+                type="button"
+                onClick={onOpenAnnouncementPanel}
+                aria-label="Duyuru Gönderme Paneli"
+                title="Duyuru Gönderme Paneli"
+                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                <span>Duyuru</span>
+              </button>
+            )}
+
             {isStaff && onOpenStaffPanel && (
               <button
                 type="button"

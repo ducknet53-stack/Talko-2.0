@@ -52,6 +52,7 @@ import {
   MessageReadersModal,
   type MessageReaderEntry,
 } from './MessageReadersModal';
+import { FormattedAnnouncementText } from './FormattedAnnouncementText';
 import { OfficialBadge } from './OfficialBadge';
 import { PresenceDot } from './PresenceDot';
 import { TalkoLogo } from './TalkoLogo';
@@ -1632,16 +1633,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               />
                             )}
 
-                            {hasCaption && (
-                              <p
-                                dir="auto"
-                                className={`text-[15px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
-                                  isImageMessage ? 'px-2 pt-2' : ''
-                                }`}
-                              >
-                                {msg.body}
-                              </p>
-                            )}
+                            {hasCaption &&
+                              (msg.isAnnouncement ? (
+                                <FormattedAnnouncementText
+                                  text={msg.body}
+                                  className={isImageMessage ? 'px-2 pt-2' : ''}
+                                />
+                              ) : (
+                                <p
+                                  dir="auto"
+                                  className={`text-[15px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+                                    isImageMessage ? 'px-2 pt-2' : ''
+                                  }`}
+                                >
+                                  {msg.body}
+                                </p>
+                              ))}
                           </>
                         )}
 

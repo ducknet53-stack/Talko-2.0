@@ -10,10 +10,12 @@ import { ChatWorkspace } from './components/ChatWorkspace';
 import { GroupInfoModal } from './components/GroupInfoModal';
 import { ModeratorPanel } from './components/ModeratorPanel';
 import { MobileBottomNav, SidebarTabSwitcher } from './components/Navigation';
+import { OfficialAnnouncementPanel } from './components/OfficialAnnouncementPanel';
 import { OwnProfileModal } from './components/OwnProfileModal';
 import { TalkoLogo } from './components/TalkoLogo';
 import { UserProfileCardModal } from './components/UserProfileCardModal';
 import { UsersPanel } from './components/UsersPanel';
+import { isVerifiedOfficialSession } from './lib/announcements';
 import {
   createGroupConversation,
   deleteMessageForEveryone,
@@ -244,6 +246,7 @@ export default function App() {
     string | null
   >(null);
   const [staffPanelOpen, setStaffPanelOpen] = useState(false);
+  const [announcementPanelOpen, setAnnouncementPanelOpen] = useState(false);
 
   const activeConversationIdRef = useRef<string | null>(null);
   const currentUserIdRef = useRef<string | null>(null);
@@ -389,6 +392,7 @@ export default function App() {
         setModerationLoading(false);
         setModerationResolvedUserId(null);
         setStaffPanelOpen(false);
+        setAnnouncementPanelOpen(false);
         wasBannedRef.current = false;
       }
     });
@@ -2619,6 +2623,27 @@ export default function App() {
     : Boolean(ownProfile?.is_verified);
   const verifiedBadgeUrl = moderationStatus.verifiedBadgeUrl;
 
+  const canAccessAnnouncementPanel = isVerifiedOfficialSession({
+    email: session.user.email ?? null,
+    isOfficial: effectiveIsOfficial,
+  });
+
+  if (announcementPanelOpen && canAccessAnnouncementPanel) {
+    return (
+      <OfficialAnnouncementPanel
+        currentUserId={session.user.id}
+        currentUserEmail={session.user.email ?? null}
+        isOfficial={effectiveIsOfficial}
+        ownProfile={ownProfile}
+        verifiedBadgeUrl={verifiedBadgeUrl}
+        onClose={() => setAnnouncementPanelOpen(false)}
+        onAnnouncementSent={async () => {
+          await refreshConversations();
+        }}
+      />
+    );
+  }
+
   if (staffPanelOpen && effectiveUserRole === 'admin') {
     return (
       <AdminPanel
@@ -2716,6 +2741,7 @@ export default function App() {
               error={conversationsError}
               ownProfile={ownProfile}
               userRole={effectiveUserRole}
+              canSendAnnouncements={canAccessAnnouncementPanel}
               verifiedBadgeUrl={verifiedBadgeUrl}
               searchQuery={chatSearch}
               onSearchChange={setChatSearch}
@@ -2728,6 +2754,11 @@ export default function App() {
                   ? () => setStaffPanelOpen(true)
                   : undefined
               }
+              onOpenAnnouncementPanel={
+                canAccessAnnouncementPanel
+                  ? () => setAnnouncementPanelOpen(true)
+                  : undefined
+              }
               onSelectChat={(chat) => void handleSelectChat(chat)}
             />
           ) : (
@@ -2735,6 +2766,7 @@ export default function App() {
               users={directoryUsers}
               ownProfile={ownProfile}
               userRole={effectiveUserRole}
+              canSendAnnouncements={canAccessAnnouncementPanel}
               verifiedBadgeUrl={verifiedBadgeUrl}
               onlineUserIds={onlineUserIds}
               loading={directoryLoading}
@@ -2744,6 +2776,11 @@ export default function App() {
                 effectiveUserRole === 'admin' ||
                 effectiveUserRole === 'moderator'
                   ? () => setStaffPanelOpen(true)
+                  : undefined
+              }
+              onOpenAnnouncementPanel={
+                canAccessAnnouncementPanel
+                  ? () => setAnnouncementPanelOpen(true)
                   : undefined
               }
               onSelectUserProfile={handleOpenUserProfile}
@@ -2917,11 +2954,17 @@ export default function App() {
         userRole={effectiveUserRole}
         isVerified={effectiveIsVerified}
         isOfficial={effectiveIsOfficial}
+        canSendAnnouncements={canAccessAnnouncementPanel}
         verifiedBadgeUrl={verifiedBadgeUrl}
         onProfileUpdated={setOwnProfile}
         onOpenStaffPanel={
           effectiveUserRole === 'admin' || effectiveUserRole === 'moderator'
             ? () => setStaffPanelOpen(true)
+            : undefined
+        }
+        onOpenAnnouncementPanel={
+          canAccessAnnouncementPanel
+            ? () => setAnnouncementPanelOpen(true)
             : undefined
         }
         theme={theme}

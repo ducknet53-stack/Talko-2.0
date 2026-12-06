@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ChevronRight,
   Loader2,
+  Megaphone,
   Search,
   Shield,
   ShieldCheck,
@@ -26,12 +27,14 @@ interface UsersPanelProps {
   users: UserDirectoryItem[];
   ownProfile: ProfileRecord | null;
   userRole?: UserRole;
+  canSendAnnouncements?: boolean;
   verifiedBadgeUrl?: string | null;
   onlineUserIds?: Set<string>;
   loading: boolean;
   error: string | null;
   onOpenOwnProfile: () => void;
   onOpenStaffPanel?: () => void;
+  onOpenAnnouncementPanel?: () => void;
   onSelectUserProfile: (user: UserDirectoryItem) => void;
 }
 
@@ -40,12 +43,14 @@ export const UsersPanel: React.FC<UsersPanelProps> = React.memo(
     users,
     ownProfile,
     userRole = 'user',
+    canSendAnnouncements = false,
     verifiedBadgeUrl = null,
     onlineUserIds,
     loading,
     error,
     onOpenOwnProfile,
     onOpenStaffPanel,
+    onOpenAnnouncementPanel,
     onSelectUserProfile,
   }) => {
     const [query, setQuery] = useState('');
@@ -79,6 +84,19 @@ export const UsersPanel: React.FC<UsersPanelProps> = React.memo(
           <TalkoLogo size={28} showWordmark />
 
           <div className="flex items-center gap-1.5 shrink-0">
+            {canSendAnnouncements && onOpenAnnouncementPanel && (
+              <button
+                type="button"
+                onClick={onOpenAnnouncementPanel}
+                aria-label="Duyuru Gönderme Paneli"
+                title="Duyuru Gönderme Paneli"
+                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Megaphone className="w-3.5 h-3.5 shrink-0" />
+                <span>Duyuru</span>
+              </button>
+            )}
+
             {isStaff && onOpenStaffPanel && (
               <button
                 type="button"

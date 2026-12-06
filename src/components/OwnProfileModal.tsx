@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Loader2,
   LogOut,
+  Megaphone,
   Moon,
   Pencil,
   Shield,
@@ -34,9 +35,11 @@ interface OwnProfileModalProps {
   userRole?: UserRole;
   isVerified?: boolean;
   isOfficial?: boolean;
+  canSendAnnouncements?: boolean;
   verifiedBadgeUrl?: string | null;
   onProfileUpdated: (next: ProfileRecord) => void;
   onOpenStaffPanel?: () => void;
+  onOpenAnnouncementPanel?: () => void;
   theme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
   onSignOut: () => Promise<void>;
@@ -52,9 +55,11 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
   userRole,
   isVerified,
   isOfficial,
+  canSendAnnouncements = false,
   verifiedBadgeUrl,
   onProfileUpdated,
   onOpenStaffPanel,
+  onOpenAnnouncementPanel,
   theme,
   onThemeChange,
   onSignOut,
@@ -468,6 +473,22 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                     {profile.about}
                   </p>
                 )}
+              </div>
+            )}
+
+            {canSendAnnouncements && onOpenAnnouncementPanel && (
+              <div className="pb-4 mb-4 border-b border-gray-100 dark:border-gray-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAnnouncementPanel();
+                  }}
+                  className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Megaphone className="w-4 h-4" />
+                  <span>Duyuru Gönderme Panelini Aç</span>
+                </button>
               </div>
             )}
 

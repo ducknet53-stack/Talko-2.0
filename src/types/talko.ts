@@ -22,6 +22,8 @@ export interface ChatMessageItem {
   mediaUrl?: string | null;
   mediaMime?: string | null;
   mediaSize?: number | null;
+  isAnnouncement?: boolean;
+  announcementId?: string | null;
   timestamp: string;
   createdAt?: string;
   editedAt?: string | null;
@@ -41,10 +43,46 @@ export interface MessageRecord {
   media_url?: string | null;
   media_mime?: string | null;
   media_size?: number | null;
+  is_announcement?: boolean;
+  announcement_id?: string | null;
   edited_at?: string | null;
   deleted_at?: string | null;
   deleted_by?: string | null;
   created_at: string;
+}
+
+export type AnnouncementAudienceMode = 'all' | 'selected';
+
+export interface AnnouncementRecipientOption {
+  id: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string | null;
+  isVerified: boolean;
+  lastSeenAt: string | null;
+}
+
+export interface AnnouncementFailureItem {
+  recipientId: string;
+  username: string;
+  displayName: string;
+  error: string;
+}
+
+export interface AnnouncementProgress {
+  sentCount: number;
+  failedCount: number;
+  totalRecipients: number;
+}
+
+export interface AnnouncementSendResult {
+  announcementId: string;
+  alreadyCompleted: boolean;
+  totalRecipients: number;
+  sentCount: number;
+  failedCount: number;
+  status: 'pending' | 'sending' | 'completed' | 'partial_failed' | 'failed';
+  failures: AnnouncementFailureItem[];
 }
 
 export interface UserDirectoryItem {

@@ -19,8 +19,11 @@ import { supabase } from './supabase';
 const LEGACY_MESSAGE_SELECT_FIELDS =
   'id, conversation_id, sender_id, body, message_type, media_path, media_url, media_mime, media_size, created_at';
 
-const MESSAGE_SELECT_FIELDS =
+const BASE_MESSAGE_SELECT_FIELDS =
   'id, conversation_id, sender_id, body, message_type, media_path, media_url, media_mime, media_size, edited_at, deleted_at, deleted_by, created_at';
+
+const MESSAGE_SELECT_FIELDS =
+  `${BASE_MESSAGE_SELECT_FIELDS}, is_announcement, announcement_id`;
 
 const SIGNED_URL_TTL_SECONDS = 3600;
 
@@ -105,6 +108,8 @@ export function mapMessageRecordToItem(
     mediaUrl: isDeleted ? null : (record.media_url ?? null),
     mediaMime: isDeleted ? null : (record.media_mime ?? null),
     mediaSize: isDeleted ? null : (record.media_size ?? null),
+    isAnnouncement: Boolean(record.is_announcement),
+    announcementId: record.announcement_id ?? null,
     createdAt: record.created_at,
     editedAt: isDeleted ? null : (record.edited_at ?? null),
     deletedAt: record.deleted_at ?? null,
@@ -132,6 +137,8 @@ export function mergeAndSortMessages(
     byId.set(msg.id, {
       ...existing,
       ...msg,
+      isAnnouncement: msg.isAnnouncement ?? existing.isAnnouncement ?? false,
+      announcementId: msg.announcementId ?? existing.announcementId ?? null,
       body: isDeleted ? '' : msg.body,
       mediaPath: isDeleted ? null : (msg.mediaPath ?? existing.mediaPath ?? null),
       mediaUrl: isDeleted ? null : (msg.mediaUrl ?? existing.mediaUrl ?? null),
@@ -437,10 +444,26 @@ export async function fetchConversationMessages(
 
     if (primaryRes.error) {
       if (
+        isMissingRpcOrColumnError(primaryRes.error, 'is_announcement') ||
+        isMissingRpcOrColumnError(primaryRes.error, 'announcement_id') ||
         isMissingRpcOrColumnError(primaryRes.error, 'edited_at') ||
         isMissingRpcOrColumnError(primaryRes.error, 'deleted_at')
       ) {
-        const fallbackRes = await buildQuery(LEGACY_MESSAGE_SELECT_FIELDS);
+        const useLegacy =
+          isMissingRpcOrColumnError(primaryRes.error, 'edited_at') ||
+          isMissingRpcOrColumnError(primaryRes.error, 'deleted_at');
+        let fallbackRes = await buildQuery(
+          useLegacy ? LEGACY_MESSAGE_SELECT_FIELDS : BASE_MESSAGE_SELECT_FIELDS
+        );
+
+        if (
+          fallbackRes.error &&
+          !useLegacy &&
+          (isMissingRpcOrColumnError(fallbackRes.error, 'edited_at') ||
+            isMissingRpcOrColumnError(fallbackRes.error, 'deleted_at'))
+        ) {
+          fallbackRes = await buildQuery(LEGACY_MESSAGE_SELECT_FIELDS);
+        }
 
         if (fallbackRes.error) {
           logSupabaseError('fetchConversationMessages fallback', fallbackRes.error);
@@ -529,13 +552,20 @@ export async function sendPersistentMessage(params: {
 
       if (primaryInsert.error) {
         if (
+          isMissingRpcOrColumnError(primaryInsert.error, 'is_announcement') ||
+          isMissingRpcOrColumnError(primaryInsert.error, 'announcement_id') ||
           isMissingRpcOrColumnError(primaryInsert.error, 'edited_at') ||
           isMissingRpcOrColumnError(primaryInsert.error, 'deleted_at')
         ) {
+          const useLegacy =
+            isMissingRpcOrColumnError(primaryInsert.error, 'edited_at') ||
+            isMissingRpcOrColumnError(primaryInsert.error, 'deleted_at');
           const fallbackInsert = await supabase
             .from('messages')
             .insert(payload)
-            .select(LEGACY_MESSAGE_SELECT_FIELDS)
+            .select(
+              useLegacy ? LEGACY_MESSAGE_SELECT_FIELDS : BASE_MESSAGE_SELECT_FIELDS
+            )
             .single();
 
           if (fallbackInsert.error) {
@@ -706,13 +736,20 @@ export async function sendDirectImageMessage(params: {
 
     if (
       primaryInsert.error &&
-      (isMissingRpcOrColumnError(primaryInsert.error, 'edited_at') ||
+      (isMissingRpcOrColumnError(primaryInsert.error, 'is_announcement') ||
+        isMissingRpcOrColumnError(primaryInsert.error, 'announcement_id') ||
+        isMissingRpcOrColumnError(primaryInsert.error, 'edited_at') ||
         isMissingRpcOrColumnError(primaryInsert.error, 'deleted_at'))
     ) {
+      const useLegacy =
+        isMissingRpcOrColumnError(primaryInsert.error, 'edited_at') ||
+        isMissingRpcOrColumnError(primaryInsert.error, 'deleted_at');
       const fallbackInsert = await supabase
         .from('messages')
         .insert(imagePayload)
-        .select(LEGACY_MESSAGE_SELECT_FIELDS)
+        .select(
+          useLegacy ? LEGACY_MESSAGE_SELECT_FIELDS : BASE_MESSAGE_SELECT_FIELDS
+        )
         .single();
 
       inserted = (fallbackInsert.data as unknown as MessageRecord | null) ?? null;
@@ -843,7 +880,7 @@ export async function deleteMessageForEveryone(params: {
       };
     }
 
-    if (params.mediaPath) {
+    if (params.mediaPath && !params.mediaPath.startsWith('announcements/')) {
       void supabase.storage
         .from(CHAT_MEDIA_BUCKET)
         .remove([params.mediaPath])
