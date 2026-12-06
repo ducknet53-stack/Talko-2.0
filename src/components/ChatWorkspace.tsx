@@ -2044,14 +2044,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               role="textbox"
               aria-readonly="true"
               aria-disabled="true"
-              aria-label="Bu hesaba mesaj gönderilemez"
-              className="flex-1 min-w-0 min-h-[44px] bg-gray-100/90 dark:bg-gray-800/80 border border-gray-200/80 dark:border-gray-700/70 rounded-2xl px-4 py-2.5 text-[14px] sm:text-[15px] leading-relaxed text-gray-500 dark:text-gray-400 flex items-center gap-2 select-none pointer-events-none cursor-not-allowed"
+              aria-label="Bu hesaba mesaj gönderilemez."
+              className="flex-1 min-w-0 min-h-[44px] h-auto bg-gray-100/90 dark:bg-gray-800/80 border border-gray-200/80 dark:border-gray-700/70 rounded-2xl px-3.5 sm:px-4 py-2.5 text-[13.5px] sm:text-[15px] leading-snug text-gray-500 dark:text-gray-400 flex items-start sm:items-center gap-2 select-none pointer-events-none cursor-not-allowed"
             >
               <Lock
-                className="w-4 h-4 shrink-0 text-[#0066FF]/75 dark:text-blue-400/80"
+                className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0 text-[#0066FF]/75 dark:text-blue-400/80"
                 aria-hidden="true"
               />
-              <span className="truncate">Bu hesaba mesaj gönderilemez</span>
+              <span className="min-w-0 whitespace-normal break-words">
+                Bu hesaba mesaj gönderilemez.
+              </span>
             </div>
 
             <button
