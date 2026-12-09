@@ -4,12 +4,15 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  Gift,
   ImagePlus,
   Loader2,
   Megaphone,
+  MessageSquareText,
   RefreshCw,
   Search,
   Send,
+  Sparkles,
   Trash2,
   Users,
   X,
@@ -23,18 +26,27 @@ import {
   sendOfficialAnnouncementBroadcast,
   uploadAnnouncementImage,
 } from '../lib/announcements';
+import {
+  createGiftIdempotencyKey,
+  GIFT_REWARDS_ORDER,
+  sendSnowSurpriseGiftBroadcast,
+} from '../lib/gifts';
 import { ALLOWED_IMAGE_ACCEPT, MAX_IMAGE_SIZE_LABEL } from '../lib/media';
 import type {
   AnnouncementAudienceMode,
   AnnouncementProgress,
   AnnouncementRecipientOption,
   AnnouncementSendResult,
+  GiftSendResult,
   ProfileRecord,
 } from '../types/talko';
 import { FormattedAnnouncementText } from './FormattedAnnouncementText';
 import { OfficialBadge } from './OfficialBadge';
+import { SnowSurpriseGiftCard } from './SnowSurpriseGiftCard';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
+
+type OfficialPanelMode = 'message' | 'gift';
 
 interface OfficialAnnouncementPanelProps {
   currentUserId: string;
@@ -61,6 +73,8 @@ export const OfficialAnnouncementPanel: React.FC<
     email: currentUserEmail,
     isOfficial,
   });
+
+  const [panelMode, setPanelMode] = useState<OfficialPanelMode>('message');
 
   const [audienceMode, setAudienceMode] =
     useState<AnnouncementAudienceMode>('all');
@@ -91,6 +105,7 @@ export const OfficialAnnouncementPanel: React.FC<
   const [imageError, setImageError] = useState<string | null>(null);
 
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmKind, setConfirmKind] = useState<OfficialPanelMode>('message');
   const [sending, setSending] = useState(false);
   const [sendProgress, setSendProgress] = useState<AnnouncementProgress | null>(
     null
@@ -102,6 +117,17 @@ export const OfficialAnnouncementPanel: React.FC<
 
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
     createAnnouncementIdempotencyKey()
+  );
+
+  const [giftCustomMessage, setGiftCustomMessage] = useState('');
+  const [giftSending, setGiftSending] = useState(false);
+  const [giftProgress, setGiftProgress] = useState<AnnouncementProgress | null>(
+    null
+  );
+  const [giftError, setGiftError] = useState<string | null>(null);
+  const [giftResult, setGiftResult] = useState<GiftSendResult | null>(null);
+  const [giftIdempotencyKey, setGiftIdempotencyKey] = useState<string>(() =>
+    createGiftIdempotencyKey()
   );
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -162,19 +188,29 @@ export const OfficialAnnouncementPanel: React.FC<
   const targetRecipientCount =
     audienceMode === 'all' ? totalEligibleCount : selectedRecipientIds.length;
 
+  const isAnySending = sending || giftSending;
   const trimmedBody = body.trim();
   const hasContent = trimmedBody.length > 0 || Boolean(uploadedMedia);
   const canSubmit =
     isAllowed &&
-    !sending &&
+    !isAnySending &&
     !uploadingImage &&
     hasContent &&
+    targetRecipientCount > 0 &&
+    !recipientsError;
+
+  const trimmedGiftCustomMessage = giftCustomMessage.trim();
+  const canSubmitGift =
+    isAllowed &&
+    !isAnySending &&
     targetRecipientCount > 0 &&
     !recipientsError;
 
   const toggleRecipient = (id: string) => {
     setSendResult(null);
     setSendError(null);
+    setGiftResult(null);
+    setGiftError(null);
     setSelectedRecipientIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
@@ -234,9 +270,17 @@ export const OfficialAnnouncementPanel: React.FC<
     }
   };
 
-  const handleRequestConfirm = async () => {
-    if (!canSubmit) return;
-    setSendError(null);
+  const handleRequestConfirm = async (kind: OfficialPanelMode) => {
+    if (kind === 'message' && !canSubmit) return;
+    if (kind === 'gift' && !canSubmitGift) return;
+
+    if (kind === 'message') {
+      setSendError(null);
+    } else {
+      setGiftError(null);
+    }
+
+    setConfirmKind(kind);
     setCountingRecipients(true);
     setConfirmOpen(true);
 
@@ -248,13 +292,25 @@ export const OfficialAnnouncementPanel: React.FC<
     setCountingRecipients(false);
     if (countRes.error) {
       setConfirmOpen(false);
-      setSendError(countRes.error);
+      if (kind === 'message') {
+        setSendError(countRes.error);
+      } else {
+        setGiftError(countRes.error);
+      }
       return;
     }
 
     if (countRes.count <= 0) {
       setConfirmOpen(false);
-      setSendError('Duyuru gönderilebilecek uygun alıcı bulunamadı.');
+      const emptyErr =
+        kind === 'gift'
+          ? 'Hediye gönderilebilecek uygun alıcı bulunamadı.'
+          : 'Duyuru gönderilebilecek uygun alıcı bulunamadı.';
+      if (kind === 'message') {
+        setSendError(emptyErr);
+      } else {
+        setGiftError(emptyErr);
+      }
       return;
     }
 
@@ -262,7 +318,50 @@ export const OfficialAnnouncementPanel: React.FC<
   };
 
   const handleConfirmSend = async () => {
-    if (sending || uploadingImage || !hasContent) return;
+    if (confirmKind === 'gift') {
+      if (isAnySending) return;
+
+      const activeGiftKey = giftIdempotencyKey;
+      setConfirmOpen(false);
+      setGiftSending(true);
+      setGiftError(null);
+      setGiftResult(null);
+      setGiftProgress({
+        sentCount: 0,
+        failedCount: 0,
+        totalRecipients: confirmedRecipientCount ?? targetRecipientCount,
+      });
+
+      const res = await sendSnowSurpriseGiftBroadcast({
+        idempotencyKey: activeGiftKey,
+        audienceMode,
+        selectedRecipientIds,
+        customMessage: trimmedGiftCustomMessage,
+        onProgress: (progress) => setGiftProgress(progress),
+      });
+
+      setGiftSending(false);
+
+      if (res.result) {
+        setGiftResult(res.result);
+      }
+
+      if (res.error) {
+        setGiftError(res.error);
+        return;
+      }
+
+      if (res.result && res.result.status === 'completed') {
+        setGiftIdempotencyKey(createGiftIdempotencyKey());
+      }
+
+      if (onAnnouncementSent) {
+        await onAnnouncementSent();
+      }
+      return;
+    }
+
+    if (isAnySending || uploadingImage || !hasContent) return;
 
     const activeKey = idempotencyKey;
     setConfirmOpen(false);
@@ -312,7 +411,7 @@ export const OfficialAnnouncementPanel: React.FC<
   };
 
   const handleResetComposer = () => {
-    if (sending || uploadingImage) return;
+    if (isAnySending || uploadingImage) return;
     const oldPath = uploadedMedia?.mediaPath;
     if (oldPath && !sentMediaPathsRef.current.has(oldPath)) {
       void removeAnnouncementImage(oldPath);
@@ -327,6 +426,16 @@ export const OfficialAnnouncementPanel: React.FC<
     setSendProgress(null);
     setConfirmedRecipientCount(null);
     setIdempotencyKey(createAnnouncementIdempotencyKey());
+  };
+
+  const handleResetGiftComposer = () => {
+    if (isAnySending) return;
+    setGiftCustomMessage('');
+    setGiftError(null);
+    setGiftResult(null);
+    setGiftProgress(null);
+    setConfirmedRecipientCount(null);
+    setGiftIdempotencyKey(createGiftIdempotencyKey());
   };
 
   if (!isAllowed) {
@@ -360,9 +469,10 @@ export const OfficialAnnouncementPanel: React.FC<
     minute: '2-digit',
   });
 
-  const progressTotal = sendProgress?.totalRecipients ?? 0;
+  const activeProgress = panelMode === 'gift' ? giftProgress : sendProgress;
+  const progressTotal = activeProgress?.totalRecipients ?? 0;
   const progressDone =
-    (sendProgress?.sentCount ?? 0) + (sendProgress?.failedCount ?? 0);
+    (activeProgress?.sentCount ?? 0) + (activeProgress?.failedCount ?? 0);
   const progressPercent =
     progressTotal > 0
       ? Math.min(100, Math.round((progressDone / progressTotal) * 100))
@@ -382,12 +492,18 @@ export const OfficialAnnouncementPanel: React.FC<
             <ArrowLeft className="w-5 h-5" />
           </button>
           <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-[#0066FF] dark:text-blue-400 flex items-center justify-center shrink-0">
-            <Megaphone className="w-4 h-4" />
+            {panelMode === 'gift' ? (
+              <Gift className="w-4 h-4" />
+            ) : (
+              <Megaphone className="w-4 h-4" />
+            )}
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
               <h1 className="font-display text-sm sm:text-base font-bold text-gray-900 dark:text-white truncate">
-                Duyuru Gönderme Paneli
+                {panelMode === 'gift'
+                  ? 'Resmî Hediye Gönderme Paneli'
+                  : 'Duyuru Gönderme Paneli'}
               </h1>
               <OfficialBadge isOfficial size="sm" />
             </div>
@@ -400,7 +516,7 @@ export const OfficialAnnouncementPanel: React.FC<
         <button
           type="button"
           onClick={() => void loadRecipients()}
-          disabled={loadingRecipients || sending}
+          disabled={loadingRecipients || isAnySending}
           aria-label="Alıcı listesini yenile"
           title="Alıcı listesini yenile"
           className="min-h-[38px] px-3 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:bg-gray-50 dark:hover:bg-gray-700 text-xs font-semibold text-gray-700 dark:text-gray-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
@@ -412,10 +528,51 @@ export const OfficialAnnouncementPanel: React.FC<
         </button>
       </header>
 
+      {/* Mode Switcher Bar */}
+      <div className="shrink-0 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 px-3 sm:px-6 py-2.5">
+        <div
+          role="tablist"
+          aria-label="Resmî hesap gönderim modu"
+          className="max-w-5xl mx-auto grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-100 dark:bg-gray-800/80 border border-gray-200/80 dark:border-gray-700/80"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={panelMode === 'message'}
+            disabled={isAnySending}
+            onClick={() => setPanelMode('message')}
+            className={`min-h-[42px] px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 ${
+              panelMode === 'message'
+                ? 'bg-white dark:bg-gray-900 text-[#0066FF] dark:text-blue-300 shadow-xs'
+                : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
+            }`}
+          >
+            <MessageSquareText className="w-4 h-4 shrink-0" />
+            <span>💬 Mesaj Gönder</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={panelMode === 'gift'}
+            disabled={isAnySending}
+            onClick={() => setPanelMode('gift')}
+            className={`min-h-[42px] px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 ${
+              panelMode === 'gift'
+                ? 'bg-white dark:bg-gray-900 text-[#0066FF] dark:text-sky-300 shadow-xs'
+                : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
+            }`}
+          >
+            <Gift className="w-4 h-4 shrink-0" />
+            <span>🎁 Gift Gönder</span>
+          </button>
+        </div>
+      </div>
+
       {/* Main Content */}
       <div className="flex-1 min-h-0 overflow-y-auto talko-scroll">
         <div className="max-w-5xl mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left Column: Composer & Audience */}
+          {/* Left Column: Audience + Active Composer */}
           <div className="lg:col-span-7 space-y-5">
             {/* Recipient Selector Card */}
             <section className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 sm:p-5 space-y-3.5 shadow-xs">
@@ -435,18 +592,20 @@ export const OfficialAnnouncementPanel: React.FC<
 
               <div
                 role="radiogroup"
-                aria-label="Duyuru alıcı modu"
+                aria-label="Alıcı modu"
                 className="grid grid-cols-2 gap-2.5"
               >
                 <button
                   type="button"
                   role="radio"
                   aria-checked={audienceMode === 'all'}
-                  disabled={sending}
+                  disabled={isAnySending}
                   onClick={() => {
                     setAudienceMode('all');
                     setSendResult(null);
                     setSendError(null);
+                    setGiftResult(null);
+                    setGiftError(null);
                   }}
                   className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
                     audienceMode === 'all'
@@ -461,11 +620,13 @@ export const OfficialAnnouncementPanel: React.FC<
                   type="button"
                   role="radio"
                   aria-checked={audienceMode === 'selected'}
-                  disabled={sending}
+                  disabled={isAnySending}
                   onClick={() => {
                     setAudienceMode('selected');
                     setSendResult(null);
                     setSendError(null);
+                    setGiftResult(null);
+                    setGiftError(null);
                   }}
                   className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
                     audienceMode === 'selected'
@@ -522,7 +683,7 @@ export const OfficialAnnouncementPanel: React.FC<
                       <button
                         type="button"
                         onClick={() => setSelectedRecipientIds([])}
-                        disabled={sending}
+                        disabled={isAnySending}
                         className="min-h-[40px] px-2.5 rounded-xl border border-gray-200 dark:border-gray-700 text-[11px] font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 cursor-pointer shrink-0"
                       >
                         Temizle
@@ -547,7 +708,7 @@ export const OfficialAnnouncementPanel: React.FC<
                           <button
                             key={user.id}
                             type="button"
-                            disabled={sending}
+                            disabled={isAnySending}
                             onClick={() => toggleRecipient(user.id)}
                             className={`w-full flex items-center gap-2.5 p-2 rounded-xl border text-left transition-colors cursor-pointer ${
                               checked
@@ -595,15 +756,199 @@ export const OfficialAnnouncementPanel: React.FC<
               )}
             </section>
 
-            {/* Message Editor & Media Card */}
-            <section className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 sm:p-5 space-y-4 shadow-xs">
-              <div className="flex items-center justify-between gap-2">
-                <label
-                  htmlFor="official-announcement-body"
-                  className="font-display text-sm font-bold text-gray-900 dark:text-white"
-                >
-                  Duyuru Mesajı
-                </label>
+            {panelMode === 'gift' ? (
+              <section className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 sm:p-5 space-y-4 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 via-indigo-500 to-fuchsia-500 text-white flex items-center justify-center shadow-xs shrink-0">
+                      <Gift className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h2 className="font-display text-sm sm:text-base font-bold text-gray-900 dark:text-white">
+                        ❄️ Kar Sürprizi
+                      </h2>
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                        Her alıcıya 1 adet açılmamış Kar Sürprizi hediye kutusu gönderilir.
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-xs font-semibold text-[#0066FF] dark:text-sky-400 tabular-nums">
+                    {targetRecipientCount} gerçek alıcı
+                  </span>
+                </div>
+
+                {/* Reward Odds Overview */}
+                <div className="rounded-xl border border-sky-200/80 dark:border-sky-900/50 bg-sky-50/70 dark:bg-sky-950/25 p-3 space-y-2">
+                  <p className="text-[11px] font-bold text-gray-800 dark:text-gray-200 inline-flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-[#0066FF] dark:text-sky-400" />
+                    Sunucu Tarafı Çekiliş Ödülleri
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {GIFT_REWARDS_ORDER.map((reward) => (
+                      <div
+                        key={reward.code}
+                        className="rounded-xl bg-white dark:bg-gray-900 border border-gray-200/80 dark:border-gray-800 p-2.5 flex items-center gap-2.5"
+                      >
+                        <img
+                          src={reward.imageUrl}
+                          alt={reward.name}
+                          referrerPolicy="no-referrer"
+                          className="w-10 h-10 rounded-lg object-cover shrink-0 border border-gray-100 dark:border-gray-800"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-gray-900 dark:text-white truncate">
+                            {reward.emoji} {reward.name}
+                          </p>
+                          <p className="text-[11px] text-gray-500 dark:text-gray-400 tabular-nums">
+                            {reward.rarity} • {reward.dropRateLabel}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Optional Gift Custom Message */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="official-gift-custom-message"
+                      className="font-display text-sm font-bold text-gray-900 dark:text-white"
+                    >
+                      Özel Hediye Notu (İsteğe Bağlı)
+                    </label>
+                    <span className="text-[11px] text-gray-400 dark:text-gray-500 tabular-nums">
+                      {giftCustomMessage.length} / 1000
+                    </span>
+                  </div>
+                  <textarea
+                    id="official-gift-custom-message"
+                    rows={3}
+                    maxLength={1000}
+                    disabled={isAnySending}
+                    value={giftCustomMessage}
+                    onChange={(e) => {
+                      setGiftCustomMessage(e.target.value);
+                      setGiftResult(null);
+                      setGiftError(null);
+                    }}
+                    placeholder="Örn: Kış sürprizimiz senin için! Hediyeni açmayı unutma."
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:border-transparent outline-none transition-all resize-y"
+                  />
+                </div>
+
+                {/* Progress / Errors / Delivery Report for Gift */}
+                {giftSending && giftProgress && (
+                  <div className="rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50/80 dark:bg-blue-950/30 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-semibold text-[#0066FF] dark:text-blue-300">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Kar Sürprizi gönderiliyor...
+                      </span>
+                      <span className="tabular-nums">
+                        {progressDone} / {progressTotal} (%{progressPercent})
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-blue-100 dark:bg-blue-900/60 overflow-hidden">
+                      <div
+                        className="h-full bg-[#0066FF] dark:bg-blue-400 transition-all duration-300"
+                        style={{ width: `${progressPercent}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {giftError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3.5 flex items-start gap-2.5 text-xs text-red-700 dark:text-red-300"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{giftError}</span>
+                  </div>
+                )}
+
+                {giftResult && (
+                  <div
+                    role="status"
+                    className={`rounded-xl border p-3.5 space-y-2 text-xs ${
+                      giftResult.failedCount > 0
+                        ? 'border-amber-200 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                        : 'border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 font-semibold">
+                      <span className="inline-flex items-center gap-1.5">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        {giftResult.alreadyCompleted
+                          ? 'Bu Kar Sürprizi kampanyası daha önce gönderilmiş (çift gönderim engellendi).'
+                          : giftResult.failedCount === 0
+                            ? 'Kar Sürprizi tüm uygun kullanıcılara başarıyla gönderildi.'
+                            : 'Kar Sürprizi gönderimi kısmen tamamlandı.'}
+                      </span>
+                      <span className="tabular-nums">
+                        {giftResult.sentCount} / {giftResult.totalRecipients}
+                      </span>
+                    </div>
+
+                    {giftResult.failedCount > 0 && (
+                      <div className="space-y-1.5 pt-1 border-t border-amber-200/80 dark:border-amber-800/60">
+                        <p className="font-semibold">
+                          Başarısız Teslimatlar ({giftResult.failedCount}):
+                        </p>
+                        <ul className="max-h-32 overflow-y-auto space-y-1">
+                          {giftResult.failures.map((item, idx) => (
+                            <li
+                              key={`${item.recipientId || idx}`}
+                              className="text-[11px] opacity-90"
+                            >
+                              • {item.displayName}
+                              {item.username ? ` (@${item.username})` : ''}:{' '}
+                              {item.error}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Gift Actions */}
+                <div className="pt-1 flex flex-wrap items-center justify-between gap-2.5">
+                  <button
+                    type="button"
+                    disabled={isAnySending}
+                    onClick={handleResetGiftComposer}
+                    className="min-h-[44px] px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Yeni Hediye Hazırla
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!canSubmitGift}
+                    onClick={() => void handleRequestConfirm('gift')}
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-sm font-semibold inline-flex items-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {giftSending ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Gift className="w-4 h-4" />
+                    )}
+                    <span>Kar Sürprizi Gönder</span>
+                  </button>
+                </div>
+              </section>
+            ) : (
+              /* Message Editor & Media Card */
+              <section className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 sm:p-5 space-y-4 shadow-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="official-announcement-body"
+                    className="font-display text-sm font-bold text-gray-900 dark:text-white"
+                  >
+                    Duyuru Mesajı
+                  </label>
                 <span className="text-[11px] text-gray-400 dark:text-gray-500 tabular-nums">
                   {body.length} / 4000
                 </span>
@@ -785,32 +1130,33 @@ export const OfficialAnnouncementPanel: React.FC<
                 </div>
               )}
 
-              {/* Actions */}
-              <div className="pt-1 flex flex-wrap items-center justify-between gap-2.5">
-                <button
-                  type="button"
-                  disabled={sending || uploadingImage}
-                  onClick={handleResetComposer}
-                  className="min-h-[44px] px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  Yeni Duyuru Hazırla
-                </button>
+                {/* Actions */}
+                <div className="pt-1 flex flex-wrap items-center justify-between gap-2.5">
+                  <button
+                    type="button"
+                    disabled={isAnySending || uploadingImage}
+                    onClick={handleResetComposer}
+                    className="min-h-[44px] px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-semibold text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Yeni Duyuru Hazırla
+                  </button>
 
-                <button
-                  type="button"
-                  disabled={!canSubmit}
-                  onClick={() => void handleRequestConfirm()}
-                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-sm font-semibold inline-flex items-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {sending ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Send className="w-4 h-4" />
-                  )}
-                  <span>Duyuruyu Gönder</span>
-                </button>
-              </div>
-            </section>
+                  <button
+                    type="button"
+                    disabled={!canSubmit}
+                    onClick={() => void handleRequestConfirm('message')}
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-sm font-semibold inline-flex items-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {sending ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Send className="w-4 h-4" />
+                    )}
+                    <span>Duyuruyu Gönder</span>
+                  </button>
+                </div>
+              </section>
+            )}
           </div>
 
           {/* Right Column: Live Preview */}
@@ -818,7 +1164,7 @@ export const OfficialAnnouncementPanel: React.FC<
             <section className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 sm:p-5 space-y-3.5 shadow-xs lg:sticky lg:top-5">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-display text-sm font-bold text-gray-900 dark:text-white">
-                  Alıcı Önizlemesi
+                  {panelMode === 'gift' ? 'Hediye Önizlemesi' : 'Alıcı Önizlemesi'}
                 </h2>
                 <span className="text-[11px] font-medium text-gray-400 dark:text-gray-500">
                   @talko sohbet görünümü
@@ -850,7 +1196,17 @@ export const OfficialAnnouncementPanel: React.FC<
 
                 {/* Preview Bubble Area */}
                 <div className="p-4 min-h-[220px] flex flex-col justify-end">
-                  {hasContent ? (
+                  {panelMode === 'gift' ? (
+                    <div className="max-w-[95%] self-start rounded-2xl rounded-bl-sm bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700 text-gray-900 dark:text-gray-100 shadow-xs px-3.5 py-3">
+                      <SnowSurpriseGiftCard
+                        previewMode
+                        previewCustomMessage={trimmedGiftCustomMessage}
+                      />
+                      <div className="mt-1.5 flex items-center justify-end text-[10px] text-gray-400 dark:text-gray-400 tabular-nums select-none">
+                        <span>{previewTime}</span>
+                      </div>
+                    </div>
+                  ) : hasContent ? (
                     <div className="max-w-[90%] self-start rounded-2xl rounded-bl-sm bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700 text-gray-900 dark:text-gray-100 shadow-xs overflow-hidden">
                       {uploadedMedia && (
                         <div className="p-1.5 pb-0">
@@ -910,14 +1266,20 @@ export const OfficialAnnouncementPanel: React.FC<
           >
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-[#0066FF] dark:text-blue-400 flex items-center justify-center shrink-0">
-                <Megaphone className="w-5 h-5" />
+                {confirmKind === 'gift' ? (
+                  <Gift className="w-5 h-5" />
+                ) : (
+                  <Megaphone className="w-5 h-5" />
+                )}
               </div>
               <div className="space-y-1 min-w-0">
                 <h2
                   id="confirm-announcement-title"
                   className="font-display text-base font-bold text-gray-900 dark:text-white"
                 >
-                  Duyuru Gönderimini Onayla
+                  {confirmKind === 'gift'
+                    ? 'Kar Sürprizi Gönderimini Onayla'
+                    : 'Duyuru Gönderimini Onayla'}
                 </h2>
                 <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
                   {countingRecipients ? (
@@ -925,6 +1287,20 @@ export const OfficialAnnouncementPanel: React.FC<
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-[#0066FF]" />
                       Alıcı sayısı sunucudan doğrulanıyor...
                     </span>
+                  ) : confirmKind === 'gift' ? (
+                    <>
+                      Her biri 1 adet açılmamış{' '}
+                      <strong className="font-bold text-gray-900 dark:text-white">
+                        ❄️ Kar Sürprizi
+                      </strong>{' '}
+                      hediyesi{' '}
+                      <strong className="font-bold text-gray-900 dark:text-white">
+                        {confirmedRecipientCount ?? targetRecipientCount}{' '}
+                        kullanıcıya
+                      </strong>{' '}
+                      (@talko sohbeti üzerinden) gönderilecek. Devam etmek
+                      istiyor musunuz?
+                    </>
                   ) : (
                     <>
                       Bu resmî duyuru{' '}
@@ -951,7 +1327,16 @@ export const OfficialAnnouncementPanel: React.FC<
                 </strong>
               </p>
               <p>• @talko hesabı ve banlı hesaplar otomatik hariç tutulur.</p>
-              {uploadedMedia && <p>• Ek: 1 adet görsel dahil</p>}
+              {confirmKind === 'gift' ? (
+                <p>
+                  • Özel not:{' '}
+                  {trimmedGiftCustomMessage
+                    ? 'Dahil edildi'
+                    : 'Yok (standart Kar Sürprizi mesajı)'}
+                </p>
+              ) : (
+                uploadedMedia && <p>• Ek: 1 adet görsel dahil</p>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -969,7 +1354,11 @@ export const OfficialAnnouncementPanel: React.FC<
                 onClick={() => void handleConfirmSend()}
                 className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
-                <Send className="w-3.5 h-3.5" />
+                {confirmKind === 'gift' ? (
+                  <Gift className="w-3.5 h-3.5" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
                 <span>Evet, Gönder</span>
               </button>
             </div>

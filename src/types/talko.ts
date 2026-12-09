@@ -12,6 +12,73 @@ export type MessageDeliveryStatus = 'sending' | 'sent' | 'failed';
 
 export type MessageType = 'text' | 'image';
 
+export type GiftCode = 'snow_surprise';
+
+export type GiftRewardCode =
+  | 'ice_crystal'
+  | 'mini_snowman'
+  | 'legendary_ice_crown';
+
+export type GiftRewardRarity = 'Ender' | 'Nadir' | 'Efsanevi';
+
+export interface OfficialGiftDeliveryState {
+  id: string;
+  campaignId: string;
+  senderId: string;
+  recipientId: string;
+  conversationId: string | null;
+  giftCode: GiftCode;
+  customMessage: string;
+  deliveryStatus: 'sent' | 'failed';
+  isOpened: boolean;
+  openedAt: string | null;
+  rewardCode: GiftRewardCode | null;
+  rewardName: string | null;
+  rewardRarity: GiftRewardRarity | null;
+  createdAt: string;
+}
+
+export interface UserRewardShareState {
+  id: string;
+  senderId: string;
+  recipientId: string;
+  conversationId: string;
+  rewardCode: GiftRewardCode;
+  rewardName: string;
+  rewardRarity: GiftRewardRarity;
+  createdAt: string;
+}
+
+export interface UserRewardInventoryItem {
+  rewardCode: GiftRewardCode;
+  rewardName: string;
+  rewardRarity: GiftRewardRarity;
+  quantity: number;
+  updatedAt: string;
+}
+
+export interface GiftOpenResult {
+  giftDeliveryId: string;
+  alreadyOpened: boolean;
+  isOpened: boolean;
+  openedAt: string;
+  rewardCode: GiftRewardCode;
+  rewardName: string;
+  rewardRarity: GiftRewardRarity;
+  inventoryQuantity: number;
+}
+
+export interface SendRewardToFriendResult {
+  shareId: string;
+  conversationId: string;
+  messageId: string;
+  rewardCode: GiftRewardCode;
+  rewardName: string;
+  rewardRarity: GiftRewardRarity;
+  remainingQuantity: number;
+  message: MessageRecord;
+}
+
 export interface ChatMessageItem {
   id: string;
   conversationId?: string;
@@ -24,6 +91,10 @@ export interface ChatMessageItem {
   mediaSize?: number | null;
   isAnnouncement?: boolean;
   announcementId?: string | null;
+  giftDeliveryId?: string | null;
+  rewardShareId?: string | null;
+  giftDelivery?: OfficialGiftDeliveryState | null;
+  rewardShare?: UserRewardShareState | null;
   timestamp: string;
   createdAt?: string;
   editedAt?: string | null;
@@ -45,6 +116,10 @@ export interface MessageRecord {
   media_size?: number | null;
   is_announcement?: boolean;
   announcement_id?: string | null;
+  gift_delivery_id?: string | null;
+  reward_share_id?: string | null;
+  gift_delivery?: OfficialGiftDeliveryState | null;
+  reward_share?: UserRewardShareState | null;
   edited_at?: string | null;
   deleted_at?: string | null;
   deleted_by?: string | null;
@@ -77,6 +152,16 @@ export interface AnnouncementProgress {
 
 export interface AnnouncementSendResult {
   announcementId: string;
+  alreadyCompleted: boolean;
+  totalRecipients: number;
+  sentCount: number;
+  failedCount: number;
+  status: 'pending' | 'sending' | 'completed' | 'partial_failed' | 'failed';
+  failures: AnnouncementFailureItem[];
+}
+
+export interface GiftSendResult {
+  campaignId: string;
   alreadyCompleted: boolean;
   totalRecipients: number;
   sentCount: number;

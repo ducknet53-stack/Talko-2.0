@@ -126,6 +126,270 @@
   animation-delay: 360ms;
 }
 
+/* Snow Surprise Gift Box & Reward Animations (compositor-only transform/opacity) */
+@keyframes talko-gift-idle {
+  0%,
+  100% {
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+  8% {
+    transform: translateY(-10px) scale(1.03, 0.98) rotate(-2.5deg);
+  }
+  16% {
+    transform: translateY(0) scale(1.02, 0.96) rotate(0deg);
+  }
+  23% {
+    transform: translateY(-3px) scale(1) rotate(1.5deg);
+  }
+  30% {
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+  /* Short pause then second bounce */
+  42% {
+    transform: translateY(-9px) scale(1.03, 0.98) rotate(2.5deg);
+  }
+  50% {
+    transform: translateY(0) scale(1.02, 0.97) rotate(0deg);
+  }
+  56% {
+    transform: translateY(-2px) scale(1) rotate(-1deg);
+  }
+  63% {
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+  /* Calm float & gentle idle motion */
+  78% {
+    transform: translateY(-4px) scale(1.01) rotate(-0.8deg);
+  }
+  90% {
+    transform: translateY(-2px) scale(1.005) rotate(0.8deg);
+  }
+}
+
+@keyframes talko-gift-sheen {
+  0%,
+  55% {
+    transform: translateX(-140%) skewX(-22deg);
+    opacity: 0;
+  }
+  65% {
+    opacity: 0.72;
+  }
+  88% {
+    transform: translateX(240%) skewX(-22deg);
+    opacity: 0;
+  }
+  100% {
+    transform: translateX(240%) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+@keyframes talko-ribbon-sway {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translateY(-2px) rotate(-3deg) scale(1.03);
+  }
+}
+
+@keyframes talko-gift-tap-pop {
+  0% {
+    transform: scale(1) rotate(0deg);
+  }
+  25% {
+    transform: scale(0.92, 1.06) rotate(-4deg);
+  }
+  55% {
+    transform: scale(1.09, 0.94) rotate(4deg);
+  }
+  85% {
+    transform: scale(1.05) rotate(0deg);
+  }
+  100% {
+    transform: scale(0.85) translateY(8px);
+    opacity: 0;
+  }
+}
+
+@keyframes talko-lid-lift {
+  0% {
+    transform: translateY(0) rotate(0deg) scale(1);
+    opacity: 0.95;
+  }
+  40% {
+    transform: translateY(-14px) rotate(-8deg) scale(1.06);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-44px) rotate(-18deg) scale(1.12);
+    opacity: 0;
+  }
+}
+
+@keyframes talko-ribbon-untie {
+  0% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+  45% {
+    transform: scale(1.18) rotate(12deg);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(1.45) translateY(-18px) rotate(28deg);
+    opacity: 0;
+  }
+}
+
+@keyframes talko-burst-halo {
+  0% {
+    transform: scale(0.35);
+    opacity: 0;
+  }
+  35% {
+    transform: scale(1.15);
+    opacity: 0.95;
+  }
+  100% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+@keyframes talko-reward-reveal {
+  0% {
+    transform: translateY(18px) scale(0.76);
+    opacity: 0;
+  }
+  65% {
+    transform: translateY(-4px) scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes talko-snow-drift {
+  0% {
+    transform: translateY(-6px) translateX(0) scale(0.85);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.9;
+  }
+  80% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translateY(42px) translateX(6px) scale(1.05);
+    opacity: 0;
+  }
+}
+
+@keyframes talko-reward-crystal {
+  0%,
+  100% {
+    transform: translateY(0) scale(1) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-5px) scale(1.03) rotate(1.5deg);
+  }
+}
+
+@keyframes talko-reward-snowman {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  20% {
+    transform: translateY(-7px) rotate(-3deg);
+  }
+  40% {
+    transform: translateY(0) rotate(0deg);
+  }
+  58% {
+    transform: translateY(-5px) rotate(3deg);
+  }
+  75% {
+    transform: translateY(0) rotate(0deg);
+  }
+}
+
+@keyframes talko-reward-crown {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-6px) scale(1.04);
+  }
+}
+
+.talko-gift-idle {
+  animation: talko-gift-idle 4.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform;
+}
+
+.talko-gift-sheen {
+  animation: talko-gift-sheen 4.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.talko-ribbon-sway {
+  animation: talko-ribbon-sway 2.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.talko-gift-tap-pop {
+  animation: talko-gift-tap-pop 680ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.talko-lid-lift {
+  animation: talko-lid-lift 650ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.talko-ribbon-untie {
+  animation: talko-ribbon-untie 560ms ease-out forwards;
+  will-change: transform, opacity;
+}
+
+.talko-burst-halo {
+  animation: talko-burst-halo 760ms ease-out forwards;
+  will-change: transform, opacity;
+}
+
+.talko-reward-reveal {
+  animation: talko-reward-reveal 560ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.talko-snow-particle {
+  animation: talko-snow-drift 3.4s linear infinite;
+  will-change: transform, opacity;
+}
+
+.talko-reward-crystal {
+  animation: talko-reward-crystal 3.6s ease-in-out infinite;
+  will-change: transform;
+}
+
+.talko-reward-snowman {
+  animation: talko-reward-snowman 2.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.talko-reward-crown {
+  animation: talko-reward-crown 3.1s ease-in-out infinite;
+  will-change: transform;
+}
+
 /* Respect reduced motion across all transitions */
 @media (prefers-reduced-motion: reduce) {
   *,

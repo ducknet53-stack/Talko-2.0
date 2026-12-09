@@ -55,6 +55,7 @@ import {
 import { FormattedAnnouncementText } from './FormattedAnnouncementText';
 import { OfficialBadge } from './OfficialBadge';
 import { PresenceDot } from './PresenceDot';
+import { SnowSurpriseGiftCard } from './SnowSurpriseGiftCard';
 import { TalkoLogo } from './TalkoLogo';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -126,6 +127,9 @@ interface ChatWorkspaceProps {
   onReportMessage?: (
     msg: ChatMessageItem,
     reason: string
+  ) => Promise<{ ok: boolean; error: string | null }>;
+  onOpenOfficialGift?: (
+    giftDeliveryId: string
   ) => Promise<{ ok: boolean; error: string | null }>;
   onTypingChange?: (isTyping: boolean) => void;
   onOpenTargetProfile?: () => void;
@@ -235,6 +239,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onEditMessage,
   onDeleteMessage,
   onReportMessage,
+  onOpenOfficialGift,
   onTypingChange,
   onOpenTargetProfile,
   onOpenMemberProfile,
@@ -1040,6 +1045,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         msg.status !== 'failed' &&
         !msg.id.startsWith('temp-');
 
+      const isGiftOrRewardMessage = Boolean(
+        msg.giftDeliveryId || msg.rewardShareId
+      );
       const hasCopyableText = Boolean(msg.body && msg.body.trim().length > 0);
       const groupSender =
         mode === 'group' && !isOutgoing && msg.senderId
@@ -1050,13 +1058,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         !isComposerBlocked &&
         isPersisted &&
         isOutgoing &&
+        !isGiftOrRewardMessage &&
         Boolean(onEditMessage);
       const canDelete =
         !targetIsBanned &&
         isPersisted &&
         isOutgoing &&
+        !isGiftOrRewardMessage &&
         Boolean(onDeleteMessage);
-      const canCopy = isPersisted && hasCopyableText;
+      const canCopy =
+        isPersisted && hasCopyableText && !isGiftOrRewardMessage;
       const canReport =
         !targetIsBanned &&
         isPersisted &&
@@ -1410,12 +1421,19 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   !isFailed &&
                   (msg.status === 'sending' || msg.id.startsWith('temp-'));
                 const isEdited = Boolean(msg.editedAt) && !isDeleted;
+                const isGiftOrRewardMessage =
+                  !isDeleted &&
+                  Boolean(msg.giftDeliveryId || msg.rewardShareId);
                 const isImageMessage =
                   !isDeleted &&
+                  !isGiftOrRewardMessage &&
                   (msg.messageType === 'image' ||
                     Boolean(msg.mediaPath) ||
                     Boolean(msg.mediaUrl));
-                const hasCaption = !isDeleted && Boolean(msg.body && msg.body.trim());
+                const hasCaption =
+                  !isDeleted &&
+                  !isGiftOrRewardMessage &&
+                  Boolean(msg.body && msg.body.trim());
                 const showGroupSenderHeader = mode === 'group' && !isOutgoing;
                 const senderLabel =
                   groupSender?.displayName ||
@@ -1498,9 +1516,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     {isOutgoing && hoverMenuButton}
 
                     <div
-                      className={`flex flex-col max-w-[78%] md:max-w-[65%] min-w-0 ${
-                        isOutgoing ? 'items-end' : 'items-start'
-                      }`}
+                      className={`flex flex-col min-w-0 ${
+                        isGiftOrRewardMessage
+                          ? 'max-w-[88%] sm:max-w-[78%] md:max-w-[68%]'
+                          : 'max-w-[78%] md:max-w-[65%]'
+                      } ${isOutgoing ? 'items-end' : 'items-start'}`}
                     >
                       <div
                         onContextMenu={(e) => {
@@ -1587,7 +1607,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         }}
                         className={`talko-message-surface max-w-full min-w-0 rounded-2xl shadow-sm transition-transform ${
                           isMenuOpen ? 'scale-[0.985]' : ''
-                        } ${isImageMessage ? 'p-1.5' : 'px-4 py-2.5'} ${
+                        } ${
+                          isImageMessage
+                            ? 'p-1.5'
+                            : isGiftOrRewardMessage
+                              ? 'p-3'
+                              : 'px-4 py-2.5'
+                        } ${
                           isDeleted
                             ? isOutgoing
                               ? 'rounded-br-sm bg-blue-500/75 dark:bg-blue-900/50 text-blue-50/95 border border-blue-400/40 dark:border-blue-700/60'
@@ -1623,6 +1649,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             <Ban className="w-3.5 h-3.5 shrink-0 opacity-80" />
                             <span>Bu mesaj silindi</span>
                           </div>
+                        ) : isGiftOrRewardMessage ? (
+                          <SnowSurpriseGiftCard
+                            msg={msg}
+                            currentUserId={currentUserId}
+                            otherDisplayName={
+                              mode === 'chat'
+                                ? resolvedTitle
+                                : (groupSender?.displayName || senderLabel)
+                            }
+                            onOpenOfficialGift={onOpenOfficialGift}
+                          />
                         ) : (
                           <>
                             {isImageMessage && (

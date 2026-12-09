@@ -17,6 +17,12 @@ import { UserProfileCardModal } from './components/UserProfileCardModal';
 import { UsersPanel } from './components/UsersPanel';
 import { isVerifiedOfficialSession } from './lib/announcements';
 import {
+  formatGiftConversationPreview,
+  hydrateGiftAndRewardRecords,
+  mapGiftDeliveryRow,
+  openOfficialGift,
+} from './lib/gifts';
+import {
   createGroupConversation,
   deleteMessageForEveryone,
   editMessage,
@@ -64,6 +70,7 @@ import type {
   ModalKind,
   MyModerationStatus,
   ProfileRecord,
+  SendRewardToFriendResult,
   ThemeMode,
   UserDirectoryItem,
   UserRole,
@@ -933,6 +940,16 @@ export default function App() {
               }
             }
 
+            if (
+              !hydratedRecord.deleted_at &&
+              (hydratedRecord.gift_delivery_id || hydratedRecord.reward_share_id)
+            ) {
+              const hydratedGifts = await hydrateGiftAndRewardRecords([
+                hydratedRecord,
+              ]);
+              hydratedRecord = hydratedGifts[0] ?? hydratedRecord;
+            }
+
             if (activeConversationIdRef.current === hydratedRecord.conversation_id) {
               const incomingItem = mapMessageRecordToItem(
                 hydratedRecord,
@@ -942,12 +959,7 @@ export default function App() {
                 mergeAndSortMessages([...prev, incomingItem])
               );
 
-              const previewText =
-                hydratedRecord.message_type === 'image'
-                  ? hydratedRecord.body?.trim()
-                    ? `📷 ${hydratedRecord.body.trim()}`
-                    : '📷 Fotoğraf'
-                  : hydratedRecord.body;
+              const previewText = formatGiftConversationPreview(hydratedRecord);
               const isActivelyViewing =
                 activeConversationIdRef.current ===
                   hydratedRecord.conversation_id && isChatActivelyViewed();
@@ -1058,12 +1070,7 @@ export default function App() {
                 ]);
               }
             } else {
-              const previewText =
-                hydratedRecord.message_type === 'image'
-                  ? hydratedRecord.body?.trim()
-                    ? `📷 ${hydratedRecord.body.trim()}`
-                    : '📷 Fotoğraf'
-                  : hydratedRecord.body;
+              const previewText = formatGiftConversationPreview(hydratedRecord);
 
               setConversations((prev) => {
                 if (
@@ -1127,6 +1134,17 @@ export default function App() {
                 }
               }
 
+              if (
+                !updatedRecord.deleted_at &&
+                (updatedRecord.gift_delivery_id ||
+                  updatedRecord.reward_share_id)
+              ) {
+                const hydratedGifts = await hydrateGiftAndRewardRecords([
+                  hydratedRecord,
+                ]);
+                hydratedRecord = hydratedGifts[0] ?? hydratedRecord;
+              }
+
               const mapped = mapMessageRecordToItem(hydratedRecord, userId);
               setActiveMessages((prev) =>
                 prev.map((m) =>
@@ -1136,6 +1154,12 @@ export default function App() {
                         mediaUrl: mapped.deletedAt
                           ? null
                           : (mapped.mediaUrl ?? m.mediaUrl),
+                        giftDelivery: mapped.deletedAt
+                          ? null
+                          : (mapped.giftDelivery ?? m.giftDelivery ?? null),
+                        rewardShare: mapped.deletedAt
+                          ? null
+                          : (mapped.rewardShare ?? m.rewardShare ?? null),
                       }
                     : m
                 )
@@ -1144,6 +1168,31 @@ export default function App() {
 
             void refreshConversations();
           })();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'official_gift_deliveries',
+          filter: `recipient_id=eq.${userId}`,
+        },
+        (payload) => {
+          const row = payload.new as Parameters<typeof mapGiftDeliveryRow>[0];
+          if (!row?.id) return;
+          const mappedDelivery = mapGiftDeliveryRow(row);
+          setActiveMessages((prev) => {
+            let changed = false;
+            const next = prev.map((m) => {
+              if (m.giftDeliveryId === mappedDelivery.id) {
+                changed = true;
+                return { ...m, giftDelivery: mappedDelivery };
+              }
+              return m;
+            });
+            return changed ? next : prev;
+          });
         }
       )
       .on(
@@ -2531,6 +2580,91 @@ export default function App() {
     [moderationStatus.activeBan]
   );
 
+  const handleOpenOfficialGift = useCallback(
+    async (
+      giftDeliveryId: string
+    ): Promise<{ ok: boolean; error: string | null }> => {
+      const userId = currentUserIdRef.current;
+      if (!userId) {
+        return { ok: false, error: 'Oturum doğrulanamadı.' };
+      }
+      if (moderationStatus.activeBan) {
+        return {
+          ok: false,
+          error: 'Hesabınız banlı olduğu için hediye açılamaz.',
+        };
+      }
+
+      const { result, error } = await openOfficialGift(giftDeliveryId);
+      if (error || !result) {
+        return {
+          ok: false,
+          error: error || 'Hediye açılamadı.',
+        };
+      }
+
+      setActiveMessages((prev) =>
+        prev.map((m) => {
+          if (m.giftDeliveryId !== result.giftDeliveryId || !m.giftDelivery) {
+            return m;
+          }
+          return {
+            ...m,
+            giftDelivery: {
+              ...m.giftDelivery,
+              isOpened: true,
+              openedAt: result.openedAt,
+              rewardCode: result.rewardCode,
+              rewardName: result.rewardName,
+              rewardRarity: result.rewardRarity,
+            },
+          };
+        })
+      );
+
+      void refreshConversations();
+      return { ok: true, error: null };
+    },
+    [moderationStatus.activeBan, refreshConversations]
+  );
+
+  const handleRewardSentToFriend = useCallback(
+    async (
+      result: SendRewardToFriendResult,
+      recipient: UserDirectoryItem
+    ) => {
+      const userId = currentUserIdRef.current;
+      if (userId) {
+        const hydratedRecords = await hydrateGiftAndRewardRecords([
+          result.message,
+        ]);
+        const hydratedMsg = mapMessageRecordToItem(
+          hydratedRecords[0] ?? result.message,
+          userId
+        );
+        const isViewingTargetChat =
+          workspaceModeRef.current === 'chat' &&
+          (activeConversationIdRef.current === result.conversationId ||
+            (!activeConversationIdRef.current &&
+              selectedUserRef.current?.id === recipient.id));
+
+        if (isViewingTargetChat) {
+          if (activeConversationIdRef.current !== result.conversationId) {
+            activeConversationIdRef.current = result.conversationId;
+            setActiveConversationId(result.conversationId);
+            saveActiveChatSession(userId, result.conversationId, recipient.id);
+            void loadConversationParticipants(result.conversationId);
+          }
+          setActiveMessages((prev) =>
+            mergeAndSortMessages([...prev, hydratedMsg])
+          );
+        }
+      }
+      await refreshConversations();
+    },
+    [loadConversationParticipants, refreshConversations]
+  );
+
   const handleModerationMutated = useCallback(async () => {
     const uid = currentUserIdRef.current;
     await refreshModerationStatus();
@@ -2840,6 +2974,7 @@ export default function App() {
           onReportMessage={
             moderationSchemaReady ? handleReportMessage : undefined
           }
+          onOpenOfficialGift={handleOpenOfficialGift}
           onTypingChange={handleTypingChange}
           onOpenTargetProfile={
             workspaceMode === 'group' && activeConversationId
@@ -2967,6 +3102,8 @@ export default function App() {
             ? () => setAnnouncementPanelOpen(true)
             : undefined
         }
+        directoryUsers={directoryUsers}
+        onRewardSentToFriend={handleRewardSentToFriend}
         theme={theme}
         onThemeChange={setTheme}
         onSignOut={handleSignOut}

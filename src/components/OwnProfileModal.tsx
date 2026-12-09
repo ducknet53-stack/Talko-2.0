@@ -1,26 +1,43 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Camera,
   CheckCircle2,
+  Gift,
   Loader2,
   LogOut,
   Megaphone,
   Moon,
   Pencil,
+  RefreshCw,
+  Search,
+  SendHorizontal,
   Shield,
   ShieldCheck,
+  Sparkles,
   Sun,
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  fetchMyRewardInventory,
+  getRewardCatalogEntry,
+  sendInventoryRewardToFriend,
+} from '../lib/gifts';
 import { ALLOWED_IMAGE_ACCEPT, MAX_IMAGE_SIZE_LABEL } from '../lib/media';
 import {
   removeOwnAvatar,
   uploadOwnAvatar,
   upsertOwnProfile,
 } from '../lib/profiles';
-import type { ProfileRecord, ThemeMode, UserRole } from '../types/talko';
+import type {
+  ProfileRecord,
+  SendRewardToFriendResult,
+  ThemeMode,
+  UserDirectoryItem,
+  UserRewardInventoryItem,
+  UserRole,
+} from '../types/talko';
 import { OfficialBadge } from './OfficialBadge';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -40,6 +57,11 @@ interface OwnProfileModalProps {
   onProfileUpdated: (next: ProfileRecord) => void;
   onOpenStaffPanel?: () => void;
   onOpenAnnouncementPanel?: () => void;
+  directoryUsers?: UserDirectoryItem[];
+  onRewardSentToFriend?: (
+    result: SendRewardToFriendResult,
+    recipient: UserDirectoryItem
+  ) => Promise<void> | void;
   theme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
   onSignOut: () => Promise<void>;
@@ -60,6 +82,8 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
   onProfileUpdated,
   onOpenStaffPanel,
   onOpenAnnouncementPanel,
+  directoryUsers = [],
+  onRewardSentToFriend,
   theme,
   onThemeChange,
   onSignOut,
@@ -73,7 +97,32 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
   const [signingOut, setSigningOut] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
+  const [inventory, setInventory] = useState<UserRewardInventoryItem[]>([]);
+  const [inventoryLoading, setInventoryLoading] = useState(false);
+  const [inventoryError, setInventoryError] = useState<string | null>(null);
+  const [inventoryNotice, setInventoryNotice] = useState<string | null>(null);
+  const [activeShareReward, setActiveShareReward] =
+    useState<UserRewardInventoryItem | null>(null);
+  const [friendSearch, setFriendSearch] = useState('');
+  const [selectedFriend, setSelectedFriend] =
+    useState<UserDirectoryItem | null>(null);
+  const [sendingReward, setSendingReward] = useState(false);
+  const [failedRewardImages, setFailedRewardImages] = useState<
+    Record<string, boolean>
+  >({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const loadInventory = useCallback(async () => {
+    setInventoryLoading(true);
+    setInventoryError(null);
+    const res = await fetchMyRewardInventory();
+    setInventoryLoading(false);
+    if (res.error) {
+      setInventoryError(res.error);
+      return;
+    }
+    setInventory(res.items);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -83,7 +132,13 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
     setEditing(!profile);
     setFormError(null);
     setFormSuccess(null);
-  }, [open, profile]);
+    setInventoryError(null);
+    setInventoryNotice(null);
+    setActiveShareReward(null);
+    setSelectedFriend(null);
+    setFriendSearch('');
+    void loadInventory();
+  }, [open, profile, loadInventory]);
 
   useEffect(() => {
     if (!open) return;
@@ -95,6 +150,20 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
+
+  const eligibleFriends = useMemo(() => {
+    const q = friendSearch.trim().toLowerCase();
+    return directoryUsers.filter((u) => {
+      if (u.id === userId || u.isOfficial || u.accountType === 'official') {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        u.displayName.toLowerCase().includes(q) ||
+        u.username.toLowerCase().includes(q)
+      );
+    });
+  }, [directoryUsers, friendSearch, userId]);
 
   if (!open) return null;
 
@@ -178,6 +247,46 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
     onProfileUpdated(updated);
     setEditing(false);
     setFormSuccess('Profil bilgileri güncellendi.');
+  };
+
+  const handleSendReward = async () => {
+    if (!activeShareReward || !selectedFriend || sendingReward) return;
+    setSendingReward(true);
+    setInventoryError(null);
+    setInventoryNotice(null);
+
+    const targetFriend = selectedFriend;
+    const rewardToSend = activeShareReward;
+
+    const { result, error } = await sendInventoryRewardToFriend({
+      recipientId: targetFriend.id,
+      rewardCode: rewardToSend.rewardCode,
+    });
+
+    setSendingReward(false);
+
+    if (error || !result) {
+      setInventoryError(error || 'Ödül gönderilemedi.');
+      return;
+    }
+
+    setInventory((prev) =>
+      prev
+        .map((item) =>
+          item.rewardCode === result.rewardCode
+            ? { ...item, quantity: result.remainingQuantity }
+            : item
+        )
+        .filter((item) => item.quantity > 0)
+    );
+
+    setActiveShareReward(null);
+    setSelectedFriend(null);
+    setFriendSearch('');
+    setInventoryNotice(
+      `${targetFriend.displayName} kullanıcısına 1 adet ${result.rewardName} gönderildi.`
+    );
+    await onRewardSentToFriend?.(result, targetFriend);
   };
 
   const handleLogoutClick = async () => {
@@ -518,6 +627,260 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                   </button>
                 </div>
               )}
+
+            {/* Envanter / Kazanılan Ödüller */}
+            <div className="space-y-3 pt-4 pb-4 border-t border-gray-100 dark:border-gray-800">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Gift className="w-4 h-4 text-[#0066FF] dark:text-blue-400" />
+                  <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                    Envanter
+                  </p>
+                  {inventory.length > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-[11px] font-bold text-[#0066FF] dark:text-blue-300 tabular-nums">
+                      {inventory.reduce((sum, item) => sum + item.quantity, 0)}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={inventoryLoading || sendingReward}
+                  onClick={() => void loadInventory()}
+                  aria-label="Envanteri yenile"
+                  className="min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center text-gray-400 hover:text-[#0066FF] dark:hover:text-blue-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${inventoryLoading ? 'animate-spin' : ''}`}
+                  />
+                </button>
+              </div>
+
+              {inventoryError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-2.5 flex items-start gap-2 text-xs text-red-700 dark:text-red-300"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{inventoryError}</span>
+                </div>
+              )}
+
+              {inventoryNotice && (
+                <div
+                  role="status"
+                  className="rounded-xl border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-950/30 p-2.5 flex items-start gap-2 text-xs text-emerald-700 dark:text-emerald-300"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{inventoryNotice}</span>
+                </div>
+              )}
+
+              {inventoryLoading ? (
+                <div className="rounded-xl border border-gray-100 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/40 p-4 flex items-center justify-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#0066FF]" />
+                  <span>Envanter yükleniyor...</span>
+                </div>
+              ) : inventory.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-800/30 p-4 text-center space-y-1">
+                  <p className="text-xs font-semibold text-gray-700 dark:text-gray-200">
+                    Envanterin şu an boş
+                  </p>
+                  <p className="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
+                    Talko’dan gelen ❄️ Kar Sürprizi hediyelerini açarak ödül
+                    kazanabilir ve buradan arkadaşlarına gönderebilirsin.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {inventory.map((item) => {
+                    const catalog = getRewardCatalogEntry(item.rewardCode);
+                    const imgFailed = Boolean(failedRewardImages[item.rewardCode]);
+                    const isSharingThis =
+                      activeShareReward?.rewardCode === item.rewardCode;
+
+                    return (
+                      <div
+                        key={item.rewardCode}
+                        className={`rounded-2xl border p-3 transition-colors ${
+                          isSharingThis
+                            ? 'border-[#0066FF] bg-blue-50/60 dark:bg-blue-950/25 dark:border-blue-500/70'
+                            : 'border-gray-200/80 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/40'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="relative w-12 h-12 rounded-xl overflow-hidden bg-slate-900/20 shrink-0 ring-1 ring-gray-200 dark:ring-gray-700">
+                            {catalog && !imgFailed ? (
+                              <img
+                                src={catalog.imageUrl}
+                                alt={item.rewardName}
+                                referrerPolicy="no-referrer"
+                                draggable={false}
+                                onError={() =>
+                                  setFailedRewardImages((prev) => ({
+                                    ...prev,
+                                    [item.rewardCode]: true,
+                                  }))
+                                }
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white">
+                                {catalog?.emoji ?? '🎁'}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <p className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white truncate">
+                                {catalog?.emoji ?? '🎁'} {item.rewardName}
+                              </p>
+                              <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-gray-900 text-white dark:bg-white dark:text-gray-900 text-[10px] font-extrabold tabular-nums">
+                                x{item.quantity}
+                              </span>
+                            </div>
+                            <span
+                              className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                catalog?.rarityPillClass ??
+                                'bg-blue-50 text-[#0066FF] border border-blue-200'
+                              }`}
+                            >
+                              <Sparkles className="w-2.5 h-2.5" />
+                              {item.rewardRarity}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={sendingReward}
+                            onClick={() => {
+                              setInventoryError(null);
+                              setInventoryNotice(null);
+                              if (isSharingThis) {
+                                setActiveShareReward(null);
+                                setSelectedFriend(null);
+                                setFriendSearch('');
+                              } else {
+                                setActiveShareReward(item);
+                                setSelectedFriend(null);
+                                setFriendSearch('');
+                              }
+                            }}
+                            className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer disabled:opacity-50 ${
+                              isSharingThis
+                                ? 'border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-700 dark:text-gray-200'
+                                : 'bg-[#0066FF] hover:bg-[#0052CC] text-white'
+                            }`}
+                          >
+                            <SendHorizontal className="w-3.5 h-3.5" />
+                            <span>
+                              {isSharingThis ? 'Vazgeç' : 'Arkadaşına Gönder'}
+                            </span>
+                          </button>
+                        </div>
+
+                        {isSharingThis && (
+                          <div className="mt-3 pt-3 border-t border-blue-200/70 dark:border-blue-800/50 space-y-2.5">
+                            <div className="relative">
+                              <Search className="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                              <input
+                                type="text"
+                                value={friendSearch}
+                                onChange={(e) => setFriendSearch(e.target.value)}
+                                placeholder="Arkadaş ara (ad veya @kullanıcı)..."
+                                disabled={sendingReward}
+                                className="w-full h-9 pl-8 pr-3 rounded-xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 text-xs text-gray-900 dark:text-white focus:ring-2 focus:ring-[#0066FF] outline-none"
+                              />
+                            </div>
+
+                            {eligibleFriends.length === 0 ? (
+                              <p className="text-[11px] text-gray-500 dark:text-gray-400 text-center py-2">
+                                Ödül gönderilebilecek uygun kullanıcı bulunamadı.
+                              </p>
+                            ) : (
+                              <div className="max-h-40 overflow-y-auto talko-scroll space-y-1 pr-0.5">
+                                {eligibleFriends.map((friend) => {
+                                  const isSelected =
+                                    selectedFriend?.id === friend.id;
+                                  return (
+                                    <button
+                                      key={friend.id}
+                                      type="button"
+                                      disabled={sendingReward}
+                                      onClick={() => setSelectedFriend(friend)}
+                                      className={`w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition-colors cursor-pointer ${
+                                        isSelected
+                                          ? 'bg-[#0066FF] text-white'
+                                          : 'bg-white dark:bg-gray-900 hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-900 dark:text-white'
+                                      }`}
+                                    >
+                                      <div className="w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/40 text-[#0066FF] dark:text-blue-300 flex items-center justify-center overflow-hidden shrink-0">
+                                        <UserAvatar
+                                          src={friend.avatarUrl}
+                                          alt={friend.displayName}
+                                          iconClassName="w-3.5 h-3.5"
+                                        />
+                                      </div>
+                                      <div className="min-w-0 flex-1">
+                                        <div className="flex items-center gap-1 min-w-0">
+                                          <span className="text-xs font-semibold truncate">
+                                            {friend.displayName}
+                                          </span>
+                                          <VerifiedBadge
+                                            isVerified={friend.isVerified}
+                                            badgeUrl={verifiedBadgeUrl}
+                                            size="xs"
+                                          />
+                                        </div>
+                                        {friend.username && (
+                                          <p
+                                            className={`text-[10px] truncate ${
+                                              isSelected
+                                                ? 'text-blue-100'
+                                                : 'text-gray-500 dark:text-gray-400'
+                                            }`}
+                                          >
+                                            @{friend.username}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {selectedFriend && (
+                              <div className="flex items-center justify-between gap-2 pt-1">
+                                <p className="text-[11px] text-gray-600 dark:text-gray-300 min-w-0">
+                                  <strong className="font-semibold">
+                                    {selectedFriend.displayName}
+                                  </strong>{' '}
+                                  kişisine 1 adet gönderilecek (senden 1 düşer).
+                                </p>
+                                <button
+                                  type="button"
+                                  disabled={sendingReward}
+                                  onClick={() => void handleSendReward()}
+                                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer disabled:opacity-50"
+                                >
+                                  {sendingReward ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <SendHorizontal className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>1 Adet Gönder</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             {/* Görünüm / Tema Seçimi */}
             <div className="space-y-2.5 pt-4 border-t border-gray-100 dark:border-gray-800">
