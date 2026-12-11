@@ -30,6 +30,24 @@ const MESSAGE_SELECT_FIELDS =
   `${ANNOUNCEMENT_MESSAGE_SELECT_FIELDS}, gift_delivery_id, reward_share_id`;
 
 const SIGNED_URL_TTL_SECONDS = 3600;
+const SIGNED_URL_CACHE_MS = 50 * 60 * 1000;
+
+const signedUrlCache = new Map<
+  string,
+  { url: string; expiresAtMs: number }
+>();
+const pendingSignedUrlRequests = new Map<string, Promise<string | null>>();
+
+export function evictChatMediaSignedUrlCache(
+  mediaPath?: string | null
+): void {
+  const trimmed = mediaPath?.trim();
+  if (trimmed) {
+    signedUrlCache.delete(trimmed);
+  } else if (mediaPath === undefined) {
+    signedUrlCache.clear();
+  }
+}
 
 interface ConversationRpcRow {
   conversation_id: string;
@@ -160,8 +178,8 @@ export function mergeAndSortMessages(
         ? null
         : (msg.rewardShare ?? existing.rewardShare ?? null),
       body: isDeleted ? '' : msg.body,
-      mediaPath: isDeleted ? null : (msg.mediaPath ?? existing.mediaPath ?? null),
-      mediaUrl: isDeleted ? null : (msg.mediaUrl ?? existing.mediaUrl ?? null),
+      mediaPath: isDeleted ? null : (msg.mediaPath || existing.mediaPath || null),
+      mediaUrl: isDeleted ? null : (msg.mediaUrl || existing.mediaUrl || null),
       editedAt: isDeleted ? null : (msg.editedAt ?? existing.editedAt ?? null),
       deletedAt: msg.deletedAt ?? existing.deletedAt ?? null,
       deletedBy: msg.deletedBy ?? existing.deletedBy ?? null,
@@ -197,24 +215,58 @@ export function mergeAndSortMessages(
 }
 
 export async function resolveChatMediaSignedUrl(
-  mediaPath: string | null | undefined
+  mediaPath: string | null | undefined,
+  options?: { forceRefresh?: boolean }
 ): Promise<string | null> {
-  if (!supabase || !mediaPath) return null;
-  try {
-    const { data, error } = await supabase.storage
-      .from(CHAT_MEDIA_BUCKET)
-      .createSignedUrl(mediaPath, SIGNED_URL_TTL_SECONDS);
+  const path = mediaPath?.trim();
+  if (!supabase || !path) return null;
 
-    if (error) {
-      logSupabaseError('resolveChatMediaSignedUrl', error);
-      return null;
+  if (options?.forceRefresh) {
+    signedUrlCache.delete(path);
+  } else {
+    const cached = signedUrlCache.get(path);
+    if (cached && cached.expiresAtMs > Date.now()) {
+      return cached.url;
     }
-
-    return data?.signedUrl ?? null;
-  } catch (err) {
-    logSupabaseError('resolveChatMediaSignedUrl exception', err);
-    return null;
+    const pending = pendingSignedUrlRequests.get(path);
+    if (pending) {
+      return pending;
+    }
   }
+
+  const client = supabase;
+  let request: Promise<string | null> | null = null;
+  request = (async () => {
+    try {
+      const { data, error } = await client.storage
+        .from(CHAT_MEDIA_BUCKET)
+        .createSignedUrl(path, SIGNED_URL_TTL_SECONDS);
+
+      if (error) {
+        logSupabaseError('resolveChatMediaSignedUrl', error);
+        return null;
+      }
+
+      const signedUrl = data?.signedUrl ?? null;
+      if (signedUrl) {
+        signedUrlCache.set(path, {
+          url: signedUrl,
+          expiresAtMs: Date.now() + SIGNED_URL_CACHE_MS,
+        });
+      }
+      return signedUrl;
+    } catch (err) {
+      logSupabaseError('resolveChatMediaSignedUrl exception', err);
+      return null;
+    } finally {
+      if (pendingSignedUrlRequests.get(path) === request) {
+        pendingSignedUrlRequests.delete(path);
+      }
+    }
+  })();
+
+  pendingSignedUrlRequests.set(path, request);
+  return request;
 }
 
 async function attachSignedUrlsToRecords(
@@ -225,6 +277,7 @@ async function attachSignedUrlsToRecords(
   const uniquePaths = Array.from(
     new Set(
       records
+        .filter((rec) => !rec.deleted_at)
         .map((rec) => rec.media_path?.trim())
         .filter((path): path is string => Boolean(path))
     )
@@ -232,33 +285,63 @@ async function attachSignedUrlsToRecords(
 
   if (uniquePaths.length === 0) return records;
 
-  try {
-    const { data, error } = await supabase.storage
-      .from(CHAT_MEDIA_BUCKET)
-      .createSignedUrls(uniquePaths, SIGNED_URL_TTL_SECONDS);
+  const now = Date.now();
+  const signedByPath = new Map<string, string>();
+  const pathsToSign: string[] = [];
 
-    if (error) {
-      logSupabaseError('createSignedUrls', error);
-      return records;
+  for (const path of uniquePaths) {
+    const cached = signedUrlCache.get(path);
+    if (cached && cached.expiresAtMs > now) {
+      signedByPath.set(path, cached.url);
+    } else {
+      pathsToSign.push(path);
     }
-
-    const signedByPath = new Map<string, string>();
-    for (const item of data ?? []) {
-      if (item.path && item.signedUrl) {
-        signedByPath.set(item.path, item.signedUrl);
-      }
-    }
-
-    return records.map((rec) => {
-      const path = rec.media_path?.trim();
-      if (!path) return rec;
-      const signedUrl = signedByPath.get(path);
-      return signedUrl ? { ...rec, media_url: signedUrl } : rec;
-    });
-  } catch (err) {
-    logSupabaseError('attachSignedUrlsToRecords exception', err);
-    return records;
   }
+
+  if (pathsToSign.length > 0) {
+    try {
+      const { data, error } = await supabase.storage
+        .from(CHAT_MEDIA_BUCKET)
+        .createSignedUrls(pathsToSign, SIGNED_URL_TTL_SECONDS);
+
+      if (error) {
+        logSupabaseError('createSignedUrls', error);
+      } else {
+        const cachedAt = Date.now() + SIGNED_URL_CACHE_MS;
+        for (const item of data ?? []) {
+          if (item.path && item.signedUrl) {
+            signedByPath.set(item.path, item.signedUrl);
+            signedUrlCache.set(item.path, {
+              url: item.signedUrl,
+              expiresAtMs: cachedAt,
+            });
+          }
+        }
+      }
+
+      const missingPaths = pathsToSign.filter((path) => !signedByPath.has(path));
+      if (missingPaths.length > 0) {
+        await Promise.all(
+          missingPaths.map(async (path) => {
+            const url = await resolveChatMediaSignedUrl(path);
+            if (url) {
+              signedByPath.set(path, url);
+            }
+          })
+        );
+      }
+    } catch (err) {
+      logSupabaseError('attachSignedUrlsToRecords exception', err);
+    }
+  }
+
+  return records.map((rec) => {
+    if (rec.deleted_at) return rec;
+    const path = rec.media_path?.trim();
+    if (!path) return rec;
+    const signedUrl = signedByPath.get(path);
+    return signedUrl ? { ...rec, media_url: signedUrl } : rec;
+  });
 }
 
 function mapSchemaOrDbError(
@@ -763,6 +846,9 @@ export async function sendDirectImageMessage(params: {
       };
     }
 
+    // Pre-sign before DB insert so Realtime INSERT and sender state share one cached URL
+    const preSignedUrl = await resolveChatMediaSignedUrl(objectPath);
+
     const imagePayload = {
       conversation_id: targetConversationId,
       sender_id: params.currentUserId,
@@ -818,6 +904,7 @@ export async function sendDirectImageMessage(params: {
 
     if (insertError || !inserted) {
       logSupabaseError('sendDirectImageMessage insert', insertError);
+      evictChatMediaSignedUrlCache(objectPath);
       // Rollback uploaded file so orphaned images do not linger in private bucket
       await supabase.storage.from(CHAT_MEDIA_BUCKET).remove([objectPath]);
       return {
@@ -830,12 +917,13 @@ export async function sendDirectImageMessage(params: {
     }
 
     const record = inserted;
-    const signedUrl = await resolveChatMediaSignedUrl(objectPath);
+    const signedUrl =
+      preSignedUrl || (await resolveChatMediaSignedUrl(objectPath));
 
     return {
       message: {
         ...record,
-        media_url: signedUrl ?? record.media_url ?? null,
+        media_url: signedUrl || record.media_url || null,
       },
       error: null,
     };
@@ -937,13 +1025,16 @@ export async function deleteMessageForEveryone(params: {
       };
     }
 
-    if (params.mediaPath && !params.mediaPath.startsWith('announcements/')) {
-      void supabase.storage
-        .from(CHAT_MEDIA_BUCKET)
-        .remove([params.mediaPath])
-        .catch((cleanupErr) => {
-          logSupabaseError('deleteMessage media cleanup', cleanupErr);
-        });
+    if (params.mediaPath) {
+      evictChatMediaSignedUrlCache(params.mediaPath);
+      if (!params.mediaPath.startsWith('announcements/')) {
+        void supabase.storage
+          .from(CHAT_MEDIA_BUCKET)
+          .remove([params.mediaPath])
+          .catch((cleanupErr) => {
+            logSupabaseError('deleteMessage media cleanup', cleanupErr);
+          });
+      }
     }
 
     return { message: record, error: null };

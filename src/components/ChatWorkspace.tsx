@@ -22,6 +22,7 @@ import {
   MessageSquarePlus,
   MoreVertical,
   Pencil,
+  RefreshCw,
   RotateCcw,
   SendHorizontal,
   Smile,
@@ -36,6 +37,7 @@ import {
   formatFileSize,
   validateImageFile,
 } from '../lib/media';
+import { resolveChatMediaSignedUrl } from '../lib/messages';
 import { formatModerationDateTime } from '../lib/moderation';
 import {
   formatTypingBubbleLabel,
@@ -67,6 +69,7 @@ interface PendingImageState {
 
 interface LightboxImageState {
   url: string;
+  mediaPath?: string | null;
   caption?: string;
 }
 
@@ -138,68 +141,335 @@ interface ChatWorkspaceProps {
   onOpenUsers?: () => void;
 }
 
+const CLUSTER_MAX_GAP_MS = 3 * 60 * 1000;
+const MAX_IMAGE_AUTO_RETRIES = 2;
+
+function isClusterableBubble(msg: ChatMessageItem): boolean {
+  return !msg.deletedAt && !msg.giftDeliveryId && !msg.rewardShareId;
+}
+
+function isSameMessageCluster(
+  a: ChatMessageItem | undefined,
+  b: ChatMessageItem | undefined
+): boolean {
+  if (!a || !b) return false;
+  if (!isClusterableBubble(a) || !isClusterableBubble(b)) return false;
+  if (a.direction !== b.direction) return false;
+  if (a.senderId !== b.senderId) return false;
+  if (!a.createdAt || !b.createdAt) return false;
+  const msA = Date.parse(a.createdAt);
+  const msB = Date.parse(b.createdAt);
+  if (!Number.isFinite(msA) || !Number.isFinite(msB)) return false;
+  return Math.abs(msB - msA) <= CLUSTER_MAX_GAP_MS;
+}
+
+function getClusterCornerClasses(
+  isOutgoing: boolean,
+  isFirstInCluster: boolean,
+  isLastInCluster: boolean
+): string {
+  if (isFirstInCluster && isLastInCluster) {
+    return isOutgoing
+      ? 'rounded-[22px] rounded-br-[6px]'
+      : 'rounded-[22px] rounded-bl-[6px]';
+  }
+  if (isFirstInCluster) {
+    return isOutgoing
+      ? 'rounded-[22px] rounded-br-[8px]'
+      : 'rounded-[22px] rounded-bl-[8px]';
+  }
+  if (isLastInCluster) {
+    return isOutgoing
+      ? 'rounded-[22px] rounded-tr-[8px] rounded-br-[6px]'
+      : 'rounded-[22px] rounded-tl-[8px] rounded-bl-[6px]';
+  }
+  return isOutgoing
+    ? 'rounded-[22px] rounded-r-[8px]'
+    : 'rounded-[22px] rounded-l-[8px]';
+}
+
 const ChatImageBubbleContent: React.FC<{
   msg: ChatMessageItem;
   isOutgoing: boolean;
   onOpenLightbox: (img: LightboxImageState) => void;
-}> = ({ msg, isOutgoing, onOpenLightbox }) => {
-  const [imageFailed, setImageFailed] = useState(false);
+  onImageSettled?: () => void;
+}> = ({ msg, isOutgoing, onOpenLightbox, onImageSettled }) => {
+  const [resolvedUrl, setResolvedUrl] = useState<string | null>(
+    () => msg.mediaUrl || null
+  );
+  const [loadStatus, setLoadStatus] = useState<'loading' | 'loaded' | 'error'>(
+    'loading'
+  );
+  const [retryCount, setRetryCount] = useState(0);
+  const [renderAttempt, setRenderAttempt] = useState(0);
+
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
+  const onImageSettledRef = useRef(onImageSettled);
+  const lastSettledUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
-    setImageFailed(false);
-  }, [msg.mediaUrl]);
+    onImageSettledRef.current = onImageSettled;
+  }, [onImageSettled]);
 
-  if (!msg.mediaUrl) {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const incomingUrl = msg.mediaUrl?.trim() || null;
+    if (!incomingUrl) return;
+    setResolvedUrl((prev) => {
+      if (prev === incomingUrl) return prev;
+      lastSettledUrlRef.current = null;
+      setLoadStatus('loading');
+      setRetryCount(0);
+      setRenderAttempt(0);
+      return incomingUrl;
+    });
+  }, [msg.mediaUrl, msg.id]);
+
+  // Self-heal missing signed URL directly from msg.mediaPath
+  useEffect(() => {
+    if (resolvedUrl || !msg.mediaPath) return;
+
+    let cancelled = false;
+    setLoadStatus('loading');
+
+    const resolveUrl = async () => {
+      let url = await resolveChatMediaSignedUrl(msg.mediaPath);
+      if (!url && !cancelled) {
+        await new Promise((r) => window.setTimeout(r, 450));
+        if (!cancelled) {
+          url = await resolveChatMediaSignedUrl(msg.mediaPath, {
+            forceRefresh: true,
+          });
+        }
+      }
+      if (cancelled || !mountedRef.current) return;
+      if (url) {
+        setResolvedUrl(url);
+        setLoadStatus('loading');
+      } else {
+        setLoadStatus('error');
+      }
+    };
+
+    void resolveUrl();
+    return () => {
+      cancelled = true;
+    };
+  }, [resolvedUrl, msg.mediaPath, msg.id]);
+
+  const notifySettledOnce = useCallback((url: string | null) => {
+    if (url && lastSettledUrlRef.current !== url) {
+      lastSettledUrlRef.current = url;
+      onImageSettledRef.current?.();
+    }
+  }, []);
+
+  // Catch images already decoded synchronously from browser cache
+  useLayoutEffect(() => {
+    const img = imgRef.current;
+    if (!resolvedUrl || !img) return;
+    if (img.complete && img.naturalWidth > 0) {
+      setLoadStatus('loaded');
+      notifySettledOnce(resolvedUrl);
+    }
+  }, [resolvedUrl, renderAttempt, notifySettledOnce]);
+
+  const scheduleRetry = useCallback(
+    (nextRetry: number) => {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+
+      if (nextRetry > MAX_IMAGE_AUTO_RETRIES) {
+        setLoadStatus('error');
+        return;
+      }
+
+      setLoadStatus('loading');
+      const delayMs = 450 * nextRetry;
+
+      retryTimerRef.current = window.setTimeout(() => {
+        retryTimerRef.current = null;
+        void (async () => {
+          if (!mountedRef.current) return;
+          if (msg.mediaPath) {
+            const refreshedUrl = await resolveChatMediaSignedUrl(
+              msg.mediaPath,
+              { forceRefresh: true }
+            );
+            if (!mountedRef.current) return;
+            if (refreshedUrl) {
+              setResolvedUrl(refreshedUrl);
+              setRetryCount(nextRetry);
+              setRenderAttempt((n) => n + 1);
+              return;
+            }
+          }
+          if (!mountedRef.current) return;
+          setRetryCount(nextRetry);
+          setRenderAttempt((n) => n + 1);
+        })();
+      }, delayMs);
+    },
+    [msg.mediaPath]
+  );
+
+  const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    if (e.currentTarget.naturalWidth > 0) {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      setLoadStatus('loaded');
+      notifySettledOnce(resolvedUrl);
+    } else {
+      scheduleRetry(retryCount + 1);
+    }
+  };
+
+  const handleImageError = () => {
+    scheduleRetry(retryCount + 1);
+  };
+
+  const handleManualRetry = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    setLoadStatus('loading');
+    setRetryCount(0);
+    lastSettledUrlRef.current = null;
+
+    if (msg.mediaPath) {
+      void (async () => {
+        const freshUrl = await resolveChatMediaSignedUrl(msg.mediaPath, {
+          forceRefresh: true,
+        });
+        if (!mountedRef.current) return;
+        if (freshUrl) {
+          setResolvedUrl(freshUrl);
+          setRenderAttempt((n) => n + 1);
+        } else {
+          setLoadStatus('error');
+        }
+      })();
+    } else {
+      setRenderAttempt((n) => n + 1);
+    }
+  };
+
+  if (loadStatus === 'error') {
     return (
       <div
-        className={`w-52 sm:w-60 h-40 rounded-xl flex flex-col items-center justify-center gap-1.5 text-xs ${
+        className={`w-[224px] sm:w-[264px] max-w-full min-h-[148px] rounded-[16px] flex flex-col items-center justify-center gap-2 text-xs px-4 py-4 text-center ${
           isOutgoing
-            ? 'bg-blue-500/40 text-blue-50'
-            : 'bg-gray-100 dark:bg-gray-700/60 text-gray-500 dark:text-gray-300'
+            ? 'bg-white/14 text-blue-50 border border-white/20'
+            : 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/70'
         }`}
       >
-        <Loader2 className="w-5 h-5 animate-spin" />
-        <span>Fotoğraf yükleniyor...</span>
+        <ImageOff className="w-5 h-5 opacity-85" />
+        <span className="font-medium leading-snug">
+          Görsel şu anda yüklenemedi.
+        </span>
+        <button
+          type="button"
+          onClick={handleManualRetry}
+          className={`min-h-[34px] px-3 py-1 rounded-xl text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+            isOutgoing
+              ? 'bg-white/20 hover:bg-white/30 text-white'
+              : 'bg-white dark:bg-slate-700 hover:bg-slate-50 dark:hover:bg-slate-600 text-[#0066FF] dark:text-blue-300 border border-slate-200 dark:border-slate-600 shadow-2xs'
+          }`}
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Tekrar dene</span>
+        </button>
       </div>
     );
   }
 
-  if (imageFailed) {
-    return (
-      <div
-        className={`w-52 sm:w-60 h-32 rounded-xl flex flex-col items-center justify-center gap-1.5 text-xs px-3 text-center ${
-          isOutgoing
-            ? 'bg-blue-500/40 text-blue-50'
-            : 'bg-gray-100 dark:bg-gray-700/60 text-gray-500 dark:text-gray-300'
-        }`}
-      >
-        <ImageOff className="w-5 h-5" />
-        <span>Görsel şu anda görüntülenemedi.</span>
-      </div>
-    );
-  }
+  const isLoaded = loadStatus === 'loaded' && Boolean(resolvedUrl);
 
   return (
-    <button
-      type="button"
-      onClick={() =>
-        onOpenLightbox({
-          url: msg.mediaUrl!,
-          caption: msg.body?.trim() || undefined,
-        })
+    <div
+      className={
+        isLoaded
+          ? 'relative max-w-full overflow-hidden rounded-[16px]'
+          : `relative w-[224px] sm:w-[264px] h-[176px] sm:h-[208px] max-w-full rounded-[16px] overflow-hidden ${
+              isOutgoing
+                ? 'bg-white/14'
+                : 'bg-slate-100 dark:bg-slate-800/90'
+            }`
       }
-      aria-label="Görseli tam ekranda aç"
-      className="block rounded-xl overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white cursor-zoom-in"
     >
-      <img
-        src={msg.mediaUrl}
-        alt={msg.body?.trim() || 'Sohbet görseli'}
-        loading="lazy"
-        draggable={false}
-        onError={() => setImageFailed(true)}
-        className="block max-w-[230px] sm:max-w-[280px] max-h-[300px] w-auto h-auto object-cover rounded-xl"
-      />
-    </button>
+      {!isLoaded && (
+        <div
+          aria-live="polite"
+          className={`absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 text-xs px-3 text-center ${
+            isOutgoing
+              ? 'bg-blue-400/20 text-blue-50'
+              : 'bg-slate-100/90 dark:bg-slate-800/90 text-slate-500 dark:text-slate-300'
+          }`}
+        >
+          <div className="w-9 h-9 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center">
+            <Loader2 className="w-4 h-4 animate-spin" />
+          </div>
+          <span className="font-medium text-[11px]">Fotoğraf yükleniyor...</span>
+        </div>
+      )}
+
+      {resolvedUrl && (
+        <button
+          type="button"
+          disabled={!isLoaded}
+          onClick={() => {
+            if (!isLoaded || !resolvedUrl) return;
+            onOpenLightbox({
+              url: resolvedUrl,
+              mediaPath: msg.mediaPath,
+              caption: msg.body?.trim() || undefined,
+            });
+          }}
+          aria-label="Görseli tam ekranda aç"
+          className={`block max-w-full rounded-[16px] overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+            isLoaded
+              ? 'cursor-zoom-in'
+              : 'w-full h-full pointer-events-none'
+          }`}
+        >
+          <img
+            key={`${msg.id}-${renderAttempt}`}
+            ref={imgRef}
+            src={resolvedUrl}
+            alt={msg.body?.trim() || 'Sohbet görseli'}
+            loading="eager"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            onLoad={handleImageLoad}
+            onError={handleImageError}
+            className={
+              isLoaded
+                ? 'block w-auto h-auto max-w-full sm:max-w-[292px] max-h-[300px] sm:max-h-[340px] object-contain rounded-[16px] opacity-100 transition-opacity duration-200'
+                : 'block w-full h-full object-cover opacity-0 pointer-events-none'
+            }
+          />
+        </button>
+      )}
+    </div>
   );
 };
 
@@ -700,6 +970,21 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }
   }, [typingBubbleSignature]);
 
+  const handleImageSettled = useCallback(() => {
+    const viewport = scrollViewportRef.current;
+    if (!viewport) return;
+    const distanceFromBottom =
+      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+    if (distanceFromBottom < 260) {
+      requestAnimationFrame(() => {
+        scrollEndRef.current?.scrollIntoView({
+          behavior: 'auto',
+          block: 'end',
+        });
+      });
+    }
+  }, []);
+
   const handleInsertEmoji = useCallback(
     (emoji: string) => {
       const textarea = textareaRef.current;
@@ -878,7 +1163,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     if (editingMessage?.id === target.id) {
       handleCancelEdit();
     }
-    if (lightboxImage && target.mediaUrl && lightboxImage.url === target.mediaUrl) {
+    if (
+      lightboxImage &&
+      ((target.mediaUrl && lightboxImage.url === target.mediaUrl) ||
+        (target.mediaPath && lightboxImage.mediaPath === target.mediaPath))
+    ) {
       setLightboxImage(null);
     }
   }, [
@@ -1172,7 +1461,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const canOpenProfile = Boolean(onOpenTargetProfile) && !targetIsBanned;
 
   return (
-    <div className="flex flex-col h-full min-h-0 min-w-0 bg-slate-50 dark:bg-gray-950 transition-colors">
+    <div className="flex flex-col h-full min-h-0 min-w-0 bg-[#EFF4FB] dark:bg-[#0B1322] transition-colors">
       {/* Classic Talko Chat Header */}
       <header className="h-14 shrink-0 px-3 sm:px-4 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between gap-2 shadow-2xs min-w-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
@@ -1342,7 +1631,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             closeMessageMenu();
           }
         }}
-        className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden talko-scroll p-4 flex flex-col"
+        className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden talko-scroll px-3 sm:px-5 py-4 flex flex-col"
       >
         {copiedNotice && (
           <div
@@ -1405,14 +1694,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   </p>
                 </div>
               ) : (
-                <div className="flex flex-col gap-2.5 min-w-0">
-              {messages.map((msg) => {
+                <div className="flex flex-col min-w-0">
+              {messages.map((msg, index) => {
                 const {
                   isOutgoing,
                   isDeleted,
                   groupSender,
                   canOpenMenu: canOpenMessageMenu,
                 } = getMessagePermissions(msg);
+                const prevMsg = index > 0 ? messages[index - 1] : undefined;
+                const nextMsg =
+                  index < messages.length - 1 ? messages[index + 1] : undefined;
+                const isFirstInCluster = !isSameMessageCluster(prevMsg, msg);
+                const isLastInCluster = !isSameMessageCluster(msg, nextMsg);
+                const clusterCorners = getClusterCornerClasses(
+                  isOutgoing,
+                  isFirstInCluster,
+                  isLastInCluster
+                );
                 const isFailed =
                   isOutgoing && !isDeleted && msg.status === 'failed';
                 const isSendingPending =
@@ -1434,7 +1733,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   !isDeleted &&
                   !isGiftOrRewardMessage &&
                   Boolean(msg.body && msg.body.trim());
-                const showGroupSenderHeader = mode === 'group' && !isOutgoing;
+                const showGroupSenderColumn = mode === 'group' && !isOutgoing;
+                const showGroupSenderName =
+                  showGroupSenderColumn && isFirstInCluster;
+                const showGroupAvatar =
+                  showGroupSenderColumn && isLastInCluster;
                 const senderLabel =
                   groupSender?.displayName ||
                   (groupSender?.username ? `@${groupSender.username}` : 'Grup Üyesi');
@@ -1469,8 +1772,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       aria-haspopup="menu"
                       className={`min-w-[32px] min-h-[32px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                         isMenuOpen
-                          ? 'bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-white'
-                          : 'text-gray-400 hover:text-gray-700 dark:text-gray-500 dark:hover:text-gray-200 hover:bg-gray-200/70 dark:hover:bg-gray-800'
+                          ? 'bg-slate-200 dark:bg-slate-700 text-gray-800 dark:text-white'
+                          : 'text-slate-400 hover:text-slate-700 dark:text-slate-500 dark:hover:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800'
                       }`}
                     >
                       <MoreVertical className="w-4 h-4" />
@@ -1482,36 +1785,43 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <div
                     key={msg.id}
                     className={`group flex w-full min-w-0 items-end gap-2 ${
-                      isOutgoing ? 'justify-end' : 'justify-start'
-                    }`}
+                      index === 0
+                        ? ''
+                        : isFirstInCluster
+                          ? 'mt-3'
+                          : 'mt-1'
+                    } ${isOutgoing ? 'justify-end' : 'justify-start'}`}
                   >
-                    {showGroupSenderHeader && (
-                      <button
-                        type="button"
-                        disabled={!groupSender || !onOpenMemberProfile}
-                        onClick={() => {
-                          if (groupSender && onOpenMemberProfile) {
-                            onOpenMemberProfile(groupSender);
+                    {showGroupSenderColumn &&
+                      (showGroupAvatar ? (
+                        <button
+                          type="button"
+                          disabled={!groupSender || !onOpenMemberProfile}
+                          onClick={() => {
+                            if (groupSender && onOpenMemberProfile) {
+                              onOpenMemberProfile(groupSender);
+                            }
+                          }}
+                          aria-label={
+                            groupSender
+                              ? `${senderLabel} profil kartını aç`
+                              : senderLabel
                           }
-                        }}
-                        aria-label={
-                          groupSender
-                            ? `${senderLabel} profil kartını aç`
-                            : senderLabel
-                        }
-                        className={`w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center shrink-0 overflow-hidden mb-0.5 ${
-                          groupSender && onOpenMemberProfile
-                            ? 'cursor-pointer hover:ring-2 hover:ring-[#0066FF]/50'
-                            : 'cursor-default'
-                        }`}
-                      >
-                        <UserAvatar
-                          src={groupSender?.avatarUrl}
-                          alt={senderLabel}
-                          iconClassName="w-3.5 h-3.5"
-                        />
-                      </button>
-                    )}
+                          className={`w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center shrink-0 overflow-hidden mb-0.5 ${
+                            groupSender && onOpenMemberProfile
+                              ? 'cursor-pointer hover:ring-2 hover:ring-[#0066FF]/50'
+                              : 'cursor-default'
+                          }`}
+                        >
+                          <UserAvatar
+                            src={groupSender?.avatarUrl}
+                            alt={senderLabel}
+                            iconClassName="w-3.5 h-3.5"
+                          />
+                        </button>
+                      ) : (
+                        <div className="w-7 shrink-0" aria-hidden="true" />
+                      ))}
 
                     {isOutgoing && hoverMenuButton}
 
@@ -1519,7 +1829,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       className={`flex flex-col min-w-0 ${
                         isGiftOrRewardMessage
                           ? 'max-w-[88%] sm:max-w-[78%] md:max-w-[68%]'
-                          : 'max-w-[78%] md:max-w-[65%]'
+                          : 'max-w-[82%] sm:max-w-[74%] md:max-w-[65%]'
                       } ${isOutgoing ? 'items-end' : 'items-start'}`}
                     >
                       <div
@@ -1605,29 +1915,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             e.stopPropagation();
                           }
                         }}
-                        className={`talko-message-surface max-w-full min-w-0 rounded-2xl shadow-sm transition-transform ${
+                        className={`talko-message-surface max-w-full min-w-0 transition-transform ${clusterCorners} ${
                           isMenuOpen ? 'scale-[0.985]' : ''
                         } ${
                           isImageMessage
                             ? 'p-1.5'
                             : isGiftOrRewardMessage
                               ? 'p-3'
-                              : 'px-4 py-2.5'
+                              : 'px-3.5 py-2.5 min-w-[74px]'
                         } ${
                           isDeleted
                             ? isOutgoing
-                              ? 'rounded-br-sm bg-blue-500/75 dark:bg-blue-900/50 text-blue-50/95 border border-blue-400/40 dark:border-blue-700/60'
-                              : 'rounded-bl-sm bg-white/80 dark:bg-gray-800/80 text-gray-500 dark:text-gray-400 border border-dashed border-gray-300 dark:border-gray-700'
+                              ? 'bg-blue-500/75 dark:bg-blue-900/50 text-blue-50/95 border border-blue-400/40 dark:border-blue-700/60 shadow-xs'
+                              : 'bg-white/85 dark:bg-[#162236]/85 text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-slate-700 shadow-xs'
                             : isFailed
-                              ? 'rounded-br-sm bg-red-600 dark:bg-red-700 text-white border border-red-400/50 dark:border-red-500/50'
+                              ? 'bg-red-600 dark:bg-red-700 text-white border border-red-400/50 dark:border-red-500/50 shadow-sm'
                               : isOutgoing
-                                ? 'rounded-br-sm bg-[#0066FF] text-white'
-                                : 'rounded-bl-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 border border-gray-200/80 dark:border-gray-700'
+                                ? 'bg-gradient-to-br from-[#0066FF] via-[#1B5FFF] to-[#4F46E5] dark:from-[#1D6FE8] dark:via-[#2563EB] dark:to-[#4F46E5] text-white shadow-[0_2px_10px_rgba(0,102,255,0.18)] dark:shadow-[0_2px_12px_rgba(37,99,235,0.24)]'
+                                : 'bg-white dark:bg-[#162236] text-gray-900 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700/75 shadow-[0_1px_4px_rgba(15,23,42,0.06)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.28)]'
                         }`}
                       >
-                        {showGroupSenderHeader && (
+                        {showGroupSenderName && (
                           <div
-                            className={`flex items-center gap-1 text-[11px] font-semibold text-[#0066FF] dark:text-blue-400 mb-0.5 min-w-0 ${
+                            className={`flex items-center gap-1 text-[11px] font-semibold text-[#0066FF] dark:text-blue-400 mb-1 min-w-0 ${
                               isImageMessage ? 'px-1.5 pt-0.5' : ''
                             }`}
                           >
@@ -1667,6 +1977,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 msg={msg}
                                 isOutgoing={isOutgoing}
                                 onOpenLightbox={setLightboxImage}
+                                onImageSettled={handleImageSettled}
                               />
                             )}
 
@@ -1679,7 +1990,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               ) : (
                                 <p
                                   dir="auto"
-                                  className={`text-[15px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
+                                  className={`text-[15px] leading-[1.48] whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
                                     isImageMessage ? 'px-2 pt-2' : ''
                                   }`}
                                 >
@@ -1690,14 +2001,18 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         )}
 
                         <div
-                          className={`mt-1 flex items-center justify-end gap-1.5 text-[10px] tabular-nums select-none ${
-                            isImageMessage ? 'px-1.5 pb-0.5' : ''
+                          className={`mt-1 flex items-center justify-end gap-1.5 text-[10.5px] leading-none tabular-nums select-none ${
+                            isImageMessage
+                              ? hasCaption
+                                ? 'px-2 pb-1 pt-0.5'
+                                : 'px-1.5 pt-1 pb-0.5'
+                              : ''
                           } ${
                             isFailed
                               ? 'text-red-100'
                               : isOutgoing
-                                ? 'text-blue-100'
-                                : 'text-gray-400 dark:text-gray-400'
+                                ? 'text-blue-100/85'
+                                : 'text-slate-400 dark:text-slate-400'
                           }`}
                         >
                           {isEdited && (
@@ -1754,7 +2069,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                       }
                                       aria-label={`${readCount} kişi okudu, listeyi aç`}
                                       title={`${readCount} kişi okudu`}
-                                      className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 bg-white/95 dark:bg-gray-900/95 text-[#0066FF] dark:text-blue-400 shadow-2xs hover:bg-white dark:hover:bg-gray-900 transition-colors cursor-pointer"
+                                      className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 bg-white/18 hover:bg-white/28 text-[#7CE8FF] transition-colors cursor-pointer"
                                     >
                                       <CheckCheck className="w-3.5 h-3.5 shrink-0" />
                                       <span className="text-[10px] font-semibold leading-none">
@@ -1768,7 +2083,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                   <span
                                     aria-label="Okundu"
                                     title="Okundu"
-                                    className="inline-flex items-center rounded-full px-1 py-0.5 bg-white/95 dark:bg-gray-900/95 text-[#0066FF] dark:text-blue-400 shadow-2xs"
+                                    className="inline-flex items-center text-[#7CE8FF]"
                                   >
                                     <CheckCheck className="w-3.5 h-3.5 shrink-0" />
                                   </span>
@@ -1780,7 +2095,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                   <span
                                     aria-label="Teslim edildi"
                                     title="Teslim edildi"
-                                    className="inline-flex items-center rounded-full px-1 py-0.5 bg-white/95 dark:bg-gray-900/95 text-gray-500 dark:text-gray-400 shadow-2xs"
+                                    className="inline-flex items-center text-blue-100/75"
                                   >
                                     <CheckCheck className="w-3.5 h-3.5 shrink-0" />
                                   </span>
@@ -1791,7 +2106,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 <span
                                   aria-label="Gönderildi"
                                   title="Gönderildi"
-                                  className="inline-flex items-center rounded-full px-1 py-0.5 bg-white/95 dark:bg-gray-900/95 text-gray-500 dark:text-gray-400 shadow-2xs"
+                                  className="inline-flex items-center text-blue-100/75"
                                 >
                                   <Check className="w-3.5 h-3.5 shrink-0" />
                                 </span>
@@ -1841,7 +2156,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   role="status"
                   aria-live="polite"
                   aria-label={typingText || 'Yazıyor'}
-                  className="flex w-full min-w-0 items-end gap-2 justify-start"
+                  className="flex w-full min-w-0 items-end gap-2 justify-start mt-1"
                 >
                   {mode === 'group' && (
                     <div className="flex items-center -space-x-2 shrink-0 mb-0.5">
@@ -1850,7 +2165,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         return (
                           <div
                             key={typer.id}
-                            className="w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center shrink-0 overflow-hidden ring-2 ring-slate-50 dark:ring-gray-950"
+                            className="w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center shrink-0 overflow-hidden ring-2 ring-[#EFF4FB] dark:ring-[#0B1322]"
                           >
                             <UserAvatar
                               src={participant?.avatarUrl}
@@ -1863,7 +2178,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     </div>
                   )}
 
-                  <div className="max-w-[78%] md:max-w-[65%] min-w-0 rounded-2xl rounded-bl-sm bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700 shadow-sm px-3.5 py-2.5">
+                  <div className="max-w-[82%] sm:max-w-[74%] md:max-w-[65%] min-w-0 rounded-[22px] rounded-bl-[6px] bg-white dark:bg-[#162236] border border-slate-200/80 dark:border-slate-700/75 shadow-[0_1px_4px_rgba(15,23,42,0.06)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.28)] px-3.5 py-2.5">
                     {mode === 'group' && groupTypingLabel && (
                       <p className="text-[11px] font-semibold text-[#0066FF] dark:text-blue-400 leading-snug mb-1.5 break-words [overflow-wrap:anywhere]">
                         {groupTypingLabel}
@@ -2241,7 +2556,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           aria-modal="true"
           aria-label="Fotoğraf önizleme"
           onClick={() => setLightboxImage(null)}
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-xs flex flex-col items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/88 backdrop-blur-xs flex flex-col items-center justify-center p-4"
         >
           <button
             type="button"
@@ -2259,12 +2574,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             <img
               src={lightboxImage.url}
               alt={lightboxImage.caption || 'Büyütülmüş sohbet görseli'}
-              className="max-w-full max-h-[82dvh] w-auto h-auto object-contain rounded-xl shadow-2xl"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onError={() => {
+                const path = lightboxImage.mediaPath;
+                if (!path) return;
+                void resolveChatMediaSignedUrl(path, {
+                  forceRefresh: true,
+                }).then((freshUrl) => {
+                  if (freshUrl) {
+                    setLightboxImage((prev) =>
+                      prev && prev.mediaPath === path
+                        ? { ...prev, url: freshUrl }
+                        : prev
+                    );
+                  }
+                });
+              }}
+              className="max-w-full max-h-[82dvh] w-auto h-auto object-contain rounded-2xl shadow-2xl"
             />
             {lightboxImage.caption && (
               <p
                 dir="auto"
-                className="text-sm text-white/90 text-center max-w-xl px-4 py-2 rounded-xl bg-black/45 break-words"
+                className="text-sm text-white/95 text-center max-w-xl px-4 py-2 rounded-xl bg-black/50 break-words [overflow-wrap:anywhere]"
               >
                 {lightboxImage.caption}
               </p>

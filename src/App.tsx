@@ -153,11 +153,23 @@ function mergeFetchedHistory(
   conversationId: string,
   options?: { prependOlder?: boolean }
 ): ChatMessageItem[] {
+  const prevMediaUrlById = new Map<string, string>();
+  for (const m of prev) {
+    if (!m.deletedAt && m.mediaUrl) {
+      prevMediaUrlById.set(m.id, m.mediaUrl);
+    }
+  }
+  const normalizedFetched = fetched.map((m) =>
+    !m.deletedAt && !m.mediaUrl && prevMediaUrlById.has(m.id)
+      ? { ...m, mediaUrl: prevMediaUrlById.get(m.id)! }
+      : m
+  );
+
   if (options?.prependOlder) {
-    return mergeAndSortMessages([...fetched, ...prev]);
+    return mergeAndSortMessages([...normalizedFetched, ...prev]);
   }
 
-  const fetchedTimes = fetched
+  const fetchedTimes = normalizedFetched
     .map((m) => (m.createdAt ? Date.parse(m.createdAt) : Number.NaN))
     .filter((ms) => Number.isFinite(ms));
   const minFetchedMs =
@@ -185,7 +197,7 @@ function mergeFetchedHistory(
     return ms < minFetchedMs || ms >= maxFetchedMs;
   });
 
-  return mergeAndSortMessages([...preserved, ...fetched]);
+  return mergeAndSortMessages([...preserved, ...normalizedFetched]);
 }
 
 export default function App() {
@@ -1153,7 +1165,7 @@ export default function App() {
                         ...mapped,
                         mediaUrl: mapped.deletedAt
                           ? null
-                          : (mapped.mediaUrl ?? m.mediaUrl),
+                          : (mapped.mediaUrl || m.mediaUrl || null),
                         giftDelivery: mapped.deletedAt
                           ? null
                           : (mapped.giftDelivery ?? m.giftDelivery ?? null),
@@ -2419,7 +2431,9 @@ export default function App() {
           m.id === mapped.id
             ? {
                 ...mapped,
-                mediaUrl: mapped.mediaUrl ?? m.mediaUrl,
+                mediaUrl: mapped.deletedAt
+                  ? null
+                  : (mapped.mediaUrl || m.mediaUrl || null),
               }
             : m
         )
