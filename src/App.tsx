@@ -60,6 +60,16 @@ import {
   touchOwnLastSeen,
   touchOwnLastSeenKeepalive,
 } from './lib/profiles';
+import {
+  getSoundPreferences,
+  initMessageSoundSystem,
+  markMessageIdsSeenForSound,
+  notifyMessageReceivedSound,
+  notifyMessageSentSound,
+  resetMessageSoundSessionState,
+  setSoundPreference,
+  type SoundPreferences,
+} from './lib/sound';
 import { supabase } from './lib/supabase';
 import type {
   ActiveTab,
@@ -202,6 +212,9 @@ function mergeFetchedHistory(
 
 export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
+  const [soundPrefs, setSoundPrefs] = useState<SoundPreferences>(() =>
+    getSoundPreferences()
+  );
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
 
@@ -348,6 +361,18 @@ export default function App() {
     }
   }, [theme]);
 
+  useEffect(() => {
+    return initMessageSoundSystem();
+  }, []);
+
+  const handleToggleSentSound = useCallback((enabled: boolean) => {
+    setSoundPrefs(setSoundPreference('sent', enabled));
+  }, []);
+
+  const handleToggleReceivedSound = useCallback((enabled: boolean) => {
+    setSoundPrefs(setSoundPreference('received', enabled));
+  }, []);
+
   // Persist & listen to real Supabase Auth session
   useEffect(() => {
     if (!supabase) {
@@ -376,6 +401,7 @@ export default function App() {
       if (!mounted) return;
       setSession(nextSession ?? null);
       if (!nextSession) {
+        resetMessageSoundSessionState();
         historyLoadSeqRef.current += 1;
         olderLoadSeqRef.current += 1;
         chatSelectionSeqRef.current += 1;
@@ -528,6 +554,7 @@ export default function App() {
         return;
       }
 
+      markMessageIdsSeenForSound(res.messages.map((m) => m.id));
       setActiveMessages((prev) =>
         mergeFetchedHistory(prev, res.messages, conversationId)
       );
@@ -595,6 +622,7 @@ export default function App() {
       return;
     }
 
+    markMessageIdsSeenForSound(res.messages.map((m) => m.id));
     setActiveMessages((prev) =>
       mergeFetchedHistory(prev, res.messages, convId, { prependOlder: true })
     );
@@ -960,6 +988,20 @@ export default function App() {
                 hydratedRecord,
               ]);
               hydratedRecord = hydratedGifts[0] ?? hydratedRecord;
+            }
+
+            if (
+              currentUserIdRef.current === userId &&
+              hydratedRecord.sender_id &&
+              hydratedRecord.sender_id !== userId &&
+              !hydratedRecord.deleted_at
+            ) {
+              notifyMessageReceivedSound({
+                messageId: hydratedRecord.id,
+                senderId: hydratedRecord.sender_id,
+                currentUserId: userId,
+                isDeleted: Boolean(hydratedRecord.deleted_at),
+              });
             }
 
             if (activeConversationIdRef.current === hydratedRecord.conversation_id) {
@@ -2172,6 +2214,7 @@ export default function App() {
       }
 
       const persistedItem = mapMessageRecordToItem(message, userId);
+      notifyMessageSentSound(message.id);
 
       // Adopt conversationId only if user is still looking at the exact draft where send began
       if (
@@ -2341,6 +2384,7 @@ export default function App() {
       }
 
       const persistedItem = mapMessageRecordToItem(message, userId);
+      notifyMessageSentSound(message.id);
 
       if (
         isStillOnSameTarget &&
@@ -2649,6 +2693,7 @@ export default function App() {
     ) => {
       const userId = currentUserIdRef.current;
       if (userId) {
+        notifyMessageSentSound(result.message?.id);
         const hydratedRecords = await hydrateGiftAndRewardRecords([
           result.message,
         ]);
@@ -3120,6 +3165,10 @@ export default function App() {
         onRewardSentToFriend={handleRewardSentToFriend}
         theme={theme}
         onThemeChange={setTheme}
+        sentSoundEnabled={soundPrefs.sentEnabled}
+        receivedSoundEnabled={soundPrefs.receivedEnabled}
+        onSentSoundChange={handleToggleSentSound}
+        onReceivedSoundChange={handleToggleReceivedSound}
         onSignOut={handleSignOut}
       />
 

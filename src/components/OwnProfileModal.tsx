@@ -17,6 +17,8 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -64,6 +66,10 @@ interface OwnProfileModalProps {
   ) => Promise<void> | void;
   theme: ThemeMode;
   onThemeChange: (theme: ThemeMode) => void;
+  sentSoundEnabled: boolean;
+  receivedSoundEnabled: boolean;
+  onSentSoundChange: (enabled: boolean) => void;
+  onReceivedSoundChange: (enabled: boolean) => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -86,6 +92,10 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
   onRewardSentToFriend,
   theme,
   onThemeChange,
+  sentSoundEnabled,
+  receivedSoundEnabled,
+  onSentSoundChange,
+  onReceivedSoundChange,
   onSignOut,
 }) => {
   const [editing, setEditing] = useState(false);
@@ -880,6 +890,109 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                   })}
                 </div>
               )}
+            </div>
+
+            {/* Mesaj Ses Ayarları */}
+            <div className="space-y-2.5 pt-4 pb-4 border-t border-gray-100 dark:border-gray-800">
+              <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+                Mesaj Sesleri
+              </p>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={sentSoundEnabled}
+                  onClick={() => onSentSoundChange(!sentSoundEnabled)}
+                  className="w-full min-h-[52px] px-3.5 py-2.5 rounded-xl border border-gray-200/80 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/40 hover:bg-gray-100/80 dark:hover:bg-gray-800/70 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                        sentSoundEnabled
+                          ? 'bg-blue-50 dark:bg-blue-950/60 text-[#0066FF] dark:text-blue-400'
+                          : 'bg-gray-200/70 dark:bg-gray-700/60 text-gray-400 dark:text-gray-500'
+                      }`}
+                    >
+                      {sentSoundEnabled ? (
+                        <Volume2 className="w-4 h-4" />
+                      ) : (
+                        <VolumeX className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-gray-900 dark:text-white leading-tight">
+                        Mesaj gönderme sesi
+                      </p>
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-snug mt-0.5">
+                        Mesaj başarıyla kaydedildiğinde çalar
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-150 ${
+                      sentSoundEnabled
+                        ? 'bg-[#0066FF]'
+                        : 'bg-gray-300 dark:bg-gray-600'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform duration-150 ${
+                        sentSoundEnabled ? 'translate-x-5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={receivedSoundEnabled}
+                  onClick={() => onReceivedSoundChange(!receivedSoundEnabled)}
+                  className="w-full min-h-[52px] px-3.5 py-2.5 rounded-xl border border-gray-200/80 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/40 hover:bg-gray-100/80 dark:hover:bg-gray-800/70 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                        receivedSoundEnabled
+                          ? 'bg-blue-50 dark:bg-blue-950/60 text-[#0066FF] dark:text-blue-400'
+                          : 'bg-gray-200/70 dark:bg-gray-700/60 text-gray-400 dark:text-gray-500'
+                      }`}
+                    >
+                      {receivedSoundEnabled ? (
+                        <Volume2 className="w-4 h-4" />
+                      ) : (
+                        <VolumeX className="w-4 h-4" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-gray-900 dark:text-white leading-tight">
+                        Mesaj alma sesi
+                      </p>
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-snug mt-0.5">
+                        Diğer kullanıcılardan yeni mesaj geldiğinde çalar
+                      </p>
+                    </div>
+                  </div>
+                  <span
+                    aria-hidden="true"
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-150 ${
+                      receivedSoundEnabled
+                        ? 'bg-[#0066FF]'
+                        : 'bg-gray-300 dark:bg-gray-600'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform duration-150 ${
+                        receivedSoundEnabled
+                          ? 'translate-x-5'
+                          : 'translate-x-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+              </div>
             </div>
 
             {/* Görünüm / Tema Seçimi */}
