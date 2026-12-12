@@ -390,6 +390,27 @@
   will-change: transform;
 }
 
+@keyframes talko-plus-sheen {
+  0%,
+  62% {
+    transform: translateX(-160%) skewX(-20deg);
+    opacity: 0;
+  }
+  74% {
+    opacity: 0.35;
+  }
+  92%,
+  100% {
+    transform: translateX(220%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+.talko-plus-sheen {
+  animation: talko-plus-sheen 5.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 /* Respect reduced motion across all transitions */
 @media (prefers-reduced-motion: reduce) {
   *,

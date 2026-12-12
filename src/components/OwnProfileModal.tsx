@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowUpRight,
   Camera,
   CheckCircle2,
   Gift,
@@ -121,6 +122,7 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
     Record<string, boolean>
   >({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const modalBodyScrollRef = useRef<HTMLDivElement | null>(null);
 
   const loadInventory = useCallback(async () => {
     setInventoryLoading(true);
@@ -321,24 +323,66 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
         className="w-full sm:max-w-md max-h-[90dvh] flex flex-col bg-white dark:bg-gray-900 rounded-t-2xl sm:rounded-2xl shadow-2xl border border-gray-100 dark:border-gray-800 overflow-hidden transition-colors"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-gray-100 dark:border-gray-800 shrink-0">
-          <h2
-            id="own-profile-title"
-            className="font-display text-base font-semibold text-gray-900 dark:text-white"
-          >
-            Profilim
-          </h2>
+        <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-2.5 border-b border-gray-100 dark:border-gray-800 shrink-0">
+          <div className="flex items-center gap-1.5 flex-1 min-w-0 p-1 rounded-2xl bg-slate-100/90 dark:bg-gray-800/85 border border-slate-200/75 dark:border-gray-700/75">
+            <button
+              type="button"
+              aria-pressed="true"
+              onClick={() =>
+                modalBodyScrollRef.current?.scrollTo({
+                  top: 0,
+                  behavior: 'smooth',
+                })
+              }
+              className="flex-1 min-w-0 min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-3.5 rounded-xl bg-white dark:bg-gray-900 text-gray-900 dark:text-white border border-gray-200/80 dark:border-gray-700/80 shadow-xs flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
+            >
+              <span
+                id="own-profile-title"
+                className="font-display text-xs sm:text-sm font-bold truncate"
+              >
+                Profilim
+              </span>
+            </button>
+
+            <a
+              href="https://aboutplus.devs.surf"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Talko PLUS tanıtım sayfasını tarayıcıda aç (Yakında)"
+              className="group relative flex-1 min-w-0 min-h-[38px] sm:min-h-[40px] px-2 sm:px-3 rounded-xl overflow-hidden flex items-center justify-center gap-1.5 bg-gradient-to-r from-[#0066FF] via-[#4F46E5] to-[#7C3AED] text-white shadow-[0_3px_12px_rgba(79,70,229,0.28)] hover:shadow-[0_4px_18px_rgba(99,102,241,0.42)] active:scale-[0.985] transition-all duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#4F46E5]"
+            >
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 overflow-hidden"
+              >
+                <span className="talko-plus-sheen block h-full w-1/2 bg-gradient-to-r from-transparent via-white/35 to-transparent" />
+              </span>
+              <span className="relative z-10 flex items-center justify-center gap-1 sm:gap-1.5 min-w-0">
+                <span className="font-display text-xs sm:text-sm font-extrabold tracking-[0.06em] whitespace-nowrap">
+                  PLUS
+                </span>
+                <span className="px-1.5 py-0.5 rounded-md bg-white/18 border border-white/25 text-[8.5px] sm:text-[9px] font-bold tracking-wider uppercase leading-none whitespace-nowrap">
+                  YAKINDA
+                </span>
+                <ArrowUpRight
+                  className="hidden min-[370px]:block w-3.5 h-3.5 shrink-0 opacity-85 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform duration-150"
+                  aria-hidden="true"
+                />
+              </span>
+            </a>
+          </div>
+
           <button
             type="button"
             onClick={onClose}
             aria-label="Kapat"
-            className="min-w-[44px] min-h-[44px] -mr-2 flex items-center justify-center rounded-full text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer"
+            className="min-w-[44px] min-h-[44px] -mr-1.5 flex items-center justify-center rounded-full text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="overflow-y-auto talko-scroll">
+        <div ref={modalBodyScrollRef} className="overflow-y-auto talko-scroll">
           <div className="h-20 bg-[#0066FF] dark:bg-blue-700" />
           <div className="px-5 pb-5">
             <div className="flex items-end justify-between gap-3 -mt-10 mb-3">
