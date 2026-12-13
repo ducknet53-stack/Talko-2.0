@@ -37,7 +37,11 @@ import {
   formatFileSize,
   validateImageFile,
 } from '../lib/media';
-import { resolveChatMediaSignedUrl } from '../lib/messages';
+import {
+  formatMessageDateSeparator,
+  getLocalDateKey,
+  resolveChatMediaSignedUrl,
+} from '../lib/messages';
 import { formatModerationDateTime } from '../lib/moderation';
 import {
   formatTypingBubbleLabel,
@@ -157,6 +161,9 @@ function isSameMessageCluster(
   if (a.direction !== b.direction) return false;
   if (a.senderId !== b.senderId) return false;
   if (!a.createdAt || !b.createdAt) return false;
+  const dateKeyA = getLocalDateKey(a.createdAt);
+  const dateKeyB = getLocalDateKey(b.createdAt);
+  if (!dateKeyA || !dateKeyB || dateKeyA !== dateKeyB) return false;
   const msA = Date.parse(a.createdAt);
   const msB = Date.parse(b.createdAt);
   if (!Number.isFinite(msA) || !Number.isFinite(msB)) return false;
@@ -547,6 +554,40 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     useState<ChatMessageItem | null>(null);
   const [reportReason, setReportReason] = useState('');
   const [submittingReport, setSubmittingReport] = useState(false);
+  const [currentDayKey, setCurrentDayKey] = useState<string>(
+    () => getLocalDateKey(new Date().toISOString()) ?? ''
+  );
+
+  useEffect(() => {
+    const syncDayKey = () => {
+      const nextKey = getLocalDateKey(new Date().toISOString()) ?? '';
+      setCurrentDayKey((prev) => (prev === nextKey ? prev : nextKey));
+    };
+    const intervalId = window.setInterval(syncDayKey, 60_000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncDayKey();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
+
+  const dateSeparatorLabels = useMemo(() => {
+    const now = new Date();
+    let lastDateKey: string | null = null;
+    return messages.map((msg) => {
+      const dateKey = getLocalDateKey(msg.createdAt);
+      if (!dateKey || dateKey === lastDateKey) {
+        return null;
+      }
+      lastDateKey = dateKey;
+      return formatMessageDateSeparator(msg.createdAt, now);
+    });
+  }, [messages, currentDayKey]);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
@@ -1696,6 +1737,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               ) : (
                 <div className="flex flex-col min-w-0">
               {messages.map((msg, index) => {
+                const dateSeparatorLabel = dateSeparatorLabels[index] ?? null;
                 const {
                   isOutgoing,
                   isDeleted,
@@ -1782,16 +1824,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 ) : null;
 
                 return (
-                  <div
-                    key={msg.id}
-                    className={`group flex w-full min-w-0 items-end gap-2 ${
-                      index === 0
-                        ? ''
-                        : isFirstInCluster
-                          ? 'mt-3'
-                          : 'mt-1'
-                    } ${isOutgoing ? 'justify-end' : 'justify-start'}`}
-                  >
+                  <React.Fragment key={msg.id}>
+                    {dateSeparatorLabel && (
+                      <div
+                        role="separator"
+                        aria-label={dateSeparatorLabel}
+                        className={`flex justify-center w-full px-2 ${
+                          index === 0 ? 'mt-0.5 mb-2.5' : 'mt-3.5 mb-2.5'
+                        }`}
+                      >
+                        <span className="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-medium tracking-[0.01em] bg-white/85 dark:bg-[#131F33]/90 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/70 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none select-none">
+                          {dateSeparatorLabel}
+                        </span>
+                      </div>
+                    )}
+                    <div
+                      className={`group flex w-full min-w-0 items-end gap-2 ${
+                        index === 0 || dateSeparatorLabel
+                          ? ''
+                          : isFirstInCluster
+                            ? 'mt-3'
+                            : 'mt-1'
+                      } ${isOutgoing ? 'justify-end' : 'justify-start'}`}
+                    >
                     {showGroupSenderColumn &&
                       (showGroupAvatar ? (
                         <button
@@ -2144,8 +2199,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       )}
                     </div>
 
-                    {!isOutgoing && hoverMenuButton}
-                  </div>
+                      {!isOutgoing && hoverMenuButton}
+                    </div>
+                  </React.Fragment>
                 );
               })}
                 </div>

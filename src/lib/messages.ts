@@ -111,6 +111,61 @@ export function formatChatListTime(isoDate: string | null): string | null {
   });
 }
 
+export function getLocalDateKey(isoDate?: string | null): string | null {
+  if (!isoDate) return null;
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  const year = parsed.getFullYear();
+  const month = String(parsed.getMonth() + 1).padStart(2, '0');
+  const day = String(parsed.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function formatMessageDateSeparator(
+  isoDate?: string | null,
+  now: Date = new Date()
+): string | null {
+  if (!isoDate) return null;
+  const parsed = new Date(isoDate);
+  if (Number.isNaN(parsed.getTime()) || Number.isNaN(now.getTime())) {
+    return null;
+  }
+
+  const parsedYear = parsed.getFullYear();
+  const parsedMonth = parsed.getMonth();
+  const parsedDay = parsed.getDate();
+
+  const nowYear = now.getFullYear();
+  const nowMonth = now.getMonth();
+  const nowDay = now.getDate();
+
+  if (parsedYear === nowYear && parsedMonth === nowMonth && parsedDay === nowDay) {
+    return 'Bugün';
+  }
+
+  const yesterday = new Date(nowYear, nowMonth, nowDay - 1);
+  if (
+    parsedYear === yesterday.getFullYear() &&
+    parsedMonth === yesterday.getMonth() &&
+    parsedDay === yesterday.getDate()
+  ) {
+    return 'Dün';
+  }
+
+  if (parsedYear === nowYear) {
+    return parsed.toLocaleDateString('tr-TR', {
+      day: 'numeric',
+      month: 'long',
+    });
+  }
+
+  return parsed.toLocaleDateString('tr-TR', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
 export function mapMessageRecordToItem(
   record: MessageRecord,
   currentUserId: string
