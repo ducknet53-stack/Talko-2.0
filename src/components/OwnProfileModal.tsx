@@ -15,6 +15,7 @@ import {
   SendHorizontal,
   Shield,
   ShieldCheck,
+  Snowflake,
   Sparkles,
   Sun,
   Trash2,
@@ -33,17 +34,31 @@ import {
   uploadOwnAvatar,
   upsertOwnProfile,
 } from '../lib/profiles';
+import {
+  equipWinterCosmetic,
+  fetchMyWinterCosmetics,
+  getCosmeticCatalogEntry,
+} from '../lib/winterFestival';
 import type {
+  EquippedWinterCosmetics,
+  OwnedWinterCosmetic,
   ProfileRecord,
   SendRewardToFriendResult,
   ThemeMode,
   UserDirectoryItem,
   UserRewardInventoryItem,
   UserRole,
+  WinterCosmeticCode,
+  WinterCosmeticSlot,
 } from '../types/talko';
 import { OfficialBadge } from './OfficialBadge';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
+import {
+  CosmeticAvatarFrame,
+  CosmeticProfileBadge,
+  CosmeticProfileCover,
+} from './WinterCosmeticDecor';
 
 interface OwnProfileModalProps {
   open: boolean;
@@ -71,6 +86,10 @@ interface OwnProfileModalProps {
   receivedSoundEnabled: boolean;
   onSentSoundChange: (enabled: boolean) => void;
   onReceivedSoundChange: (enabled: boolean) => void;
+  hasPublicWinterFestival?: boolean;
+  winterFestivalActive?: boolean;
+  onOpenWinterFestival?: () => void;
+  onCosmeticsChanged?: (equipped: EquippedWinterCosmetics) => void;
   onSignOut: () => Promise<void>;
 }
 
@@ -97,6 +116,10 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
   receivedSoundEnabled,
   onSentSoundChange,
   onReceivedSoundChange,
+  hasPublicWinterFestival = false,
+  winterFestivalActive = false,
+  onOpenWinterFestival,
+  onCosmeticsChanged,
   onSignOut,
 }) => {
   const [editing, setEditing] = useState(false);
@@ -109,6 +132,19 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [inventory, setInventory] = useState<UserRewardInventoryItem[]>([]);
+  const [ownedCosmetics, setOwnedCosmetics] = useState<OwnedWinterCosmetic[]>(
+    []
+  );
+  const [equippedCosmetics, setEquippedCosmetics] =
+    useState<EquippedWinterCosmetics>({
+      avatarFrame: null,
+      profileBadge: null,
+      avatarEffect: null,
+      profileTheme: null,
+    });
+  const [equippingCode, setEquippingCode] = useState<WinterCosmeticCode | null>(
+    null
+  );
   const [inventoryLoading, setInventoryLoading] = useState(false);
   const [inventoryError, setInventoryError] = useState<string | null>(null);
   const [inventoryNotice, setInventoryNotice] = useState<string | null>(null);
@@ -127,13 +163,20 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
   const loadInventory = useCallback(async () => {
     setInventoryLoading(true);
     setInventoryError(null);
-    const res = await fetchMyRewardInventory();
+    const [res, cosRes] = await Promise.all([
+      fetchMyRewardInventory(),
+      fetchMyWinterCosmetics(),
+    ]);
     setInventoryLoading(false);
     if (res.error) {
       setInventoryError(res.error);
-      return;
+    } else {
+      setInventory(res.items);
     }
-    setInventory(res.items);
+    if (!cosRes.error) {
+      setOwnedCosmetics(cosRes.owned);
+      setEquippedCosmetics(cosRes.equipped);
+    }
   }, []);
 
   useEffect(() => {
@@ -149,6 +192,12 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
     setActiveShareReward(null);
     setSelectedFriend(null);
     setFriendSearch('');
+    setEquippedCosmetics({
+      avatarFrame: profile?.equipped_avatar_frame ?? null,
+      profileBadge: profile?.equipped_profile_badge ?? null,
+      avatarEffect: profile?.equipped_avatar_effect ?? null,
+      profileTheme: profile?.equipped_profile_theme ?? null,
+    });
     void loadInventory();
   }, [open, profile, loadInventory]);
 
@@ -301,6 +350,48 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
     await onRewardSentToFriend?.(result, targetFriend);
   };
 
+  const handleToggleCosmetic = async (
+    slot: WinterCosmeticSlot,
+    code: WinterCosmeticCode,
+    isCurrentlyEquipped: boolean
+  ) => {
+    if (equippingCode) return;
+    setEquippingCode(code);
+    setInventoryError(null);
+    setInventoryNotice(null);
+
+    const res = await equipWinterCosmetic({
+      slot,
+      cosmeticCode: isCurrentlyEquipped ? null : code,
+    });
+
+    setEquippingCode(null);
+
+    if (res.error || !res.equipped) {
+      setInventoryError(res.error || 'Kozmetik güncellenemedi.');
+      return;
+    }
+
+    setEquippedCosmetics(res.equipped);
+    onCosmeticsChanged?.(res.equipped);
+    if (profile) {
+      onProfileUpdated({
+        ...profile,
+        equipped_avatar_frame: res.equipped.avatarFrame,
+        equipped_profile_badge: res.equipped.profileBadge,
+        equipped_avatar_effect: res.equipped.avatarEffect,
+        equipped_profile_theme: res.equipped.profileTheme,
+      });
+    }
+
+    const meta = getCosmeticCatalogEntry(code);
+    setInventoryNotice(
+      isCurrentlyEquipped
+        ? `${meta?.name ?? 'Kozmetik'} profilinden kaldırıldı.`
+        : `${meta?.name ?? 'Kozmetik'} profilinde etkinleştirildi!`
+    );
+  };
+
   const handleLogoutClick = async () => {
     setSigningOut(true);
     try {
@@ -309,6 +400,25 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
     } finally {
       setSigningOut(false);
     }
+  };
+
+  const activeAvatarFrame =
+    equippedCosmetics.avatarFrame ?? profile?.equipped_avatar_frame ?? null;
+  const activeProfileBadge =
+    equippedCosmetics.profileBadge ?? profile?.equipped_profile_badge ?? null;
+  const activeAvatarEffect =
+    equippedCosmetics.avatarEffect ?? profile?.equipped_avatar_effect ?? null;
+  const activeProfileTheme =
+    equippedCosmetics.profileTheme ?? profile?.equipped_profile_theme ?? null;
+
+  const isCosmeticEquipped = (
+    slot: WinterCosmeticSlot,
+    code: WinterCosmeticCode
+  ): boolean => {
+    if (slot === 'avatar_frame') return activeAvatarFrame === code;
+    if (slot === 'profile_badge') return activeProfileBadge === code;
+    if (slot === 'avatar_effect') return activeAvatarEffect === code;
+    return activeProfileTheme === code;
   };
 
   return (
@@ -383,24 +493,34 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
         </div>
 
         <div ref={modalBodyScrollRef} className="overflow-y-auto talko-scroll">
-          <div className="h-20 bg-[#0066FF] dark:bg-blue-700" />
+          <CosmeticProfileCover
+            profileTheme={activeProfileTheme}
+            heightClass="h-24"
+          />
           <div className="px-5 pb-5">
             <div className="flex items-end justify-between gap-3 -mt-10 mb-3">
-              <div className="relative w-20 h-20 rounded-full bg-blue-100 dark:bg-gray-800 border-4 border-white dark:border-gray-900 flex items-center justify-center text-[#0066FF] dark:text-blue-400 shadow-sm overflow-hidden shrink-0">
-                <UserAvatar
-                  src={profile?.avatar_url}
-                  alt={shownName}
-                  iconClassName="w-9 h-9"
-                  iconStrokeWidth={1.75}
-                />
-                {uploadingAvatar && (
-                  <div
-                    aria-label="Fotoğraf yükleniyor"
-                    className="absolute inset-0 bg-black/50 flex items-center justify-center text-white"
-                  >
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                  </div>
-                )}
+              <div className="relative shrink-0">
+                <CosmeticAvatarFrame
+                  size="xl"
+                  avatarFrame={activeAvatarFrame}
+                  avatarEffect={activeAvatarEffect}
+                  innerClassName="bg-blue-100 dark:bg-gray-800 border-4 border-white dark:border-gray-900 text-[#0066FF] dark:text-blue-400 shadow-sm"
+                >
+                  <UserAvatar
+                    src={profile?.avatar_url}
+                    alt={shownName}
+                    iconClassName="w-9 h-9"
+                    iconStrokeWidth={1.75}
+                  />
+                  {uploadingAvatar && (
+                    <div
+                      aria-label="Fotoğraf yükleniyor"
+                      className="absolute inset-0 bg-black/50 flex items-center justify-center text-white"
+                    >
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                    </div>
+                  )}
+                </CosmeticAvatarFrame>
               </div>
 
               {profile && !editing && (
@@ -603,6 +723,10 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                       size="md"
                     />
                   )}
+                  <CosmeticProfileBadge
+                    profileBadge={activeProfileBadge}
+                    size="md"
+                  />
                   {(userRole ?? profile?.role) === 'admin' && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-900 text-white dark:bg-blue-600">
                       <ShieldCheck className="w-3 h-3" />
@@ -682,6 +806,27 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                 </div>
               )}
 
+            {hasPublicWinterFestival && onOpenWinterFestival && (
+              <div className="pb-4 mb-4 border-b border-gray-100 dark:border-gray-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenWinterFestival();
+                  }}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-gradient-to-r from-sky-600 via-[#0066FF] to-indigo-600 hover:brightness-105 text-white text-sm font-semibold inline-flex items-center justify-between gap-2 shadow-sm transition-all cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Snowflake className="w-4 h-4 shrink-0" />
+                    <span>❄️ Kar Festivali</span>
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-white/20 text-[10.5px] font-bold">
+                    {winterFestivalActive ? 'Aktif' : 'Özet'}
+                  </span>
+                </button>
+              </div>
+            )}
+
             {/* Envanter / Kazanılan Ödüller */}
             <div className="space-y-3 pt-4 pb-4 border-t border-gray-100 dark:border-gray-800">
               <div className="flex items-center justify-between gap-2">
@@ -690,9 +835,10 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                   <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider">
                     Envanter
                   </p>
-                  {inventory.length > 0 && (
+                  {(inventory.length > 0 || ownedCosmetics.length > 0) && (
                     <span className="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-[11px] font-bold text-[#0066FF] dark:text-blue-300 tabular-nums">
-                      {inventory.reduce((sum, item) => sum + item.quantity, 0)}
+                      {inventory.reduce((sum, item) => sum + item.quantity, 0) +
+                        ownedCosmetics.length}
                     </span>
                   )}
                 </div>
@@ -729,22 +875,93 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                 </div>
               )}
 
+              {ownedCosmetics.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-[11px] font-bold text-sky-700 dark:text-sky-300 inline-flex items-center gap-1.5">
+                    <Snowflake className="w-3.5 h-3.5" />
+                    Kış Kozmetikleri (Kalıcı • Her Türden Biri Aktif)
+                  </p>
+                  <div className="space-y-2">
+                    {ownedCosmetics.map((cosmetic) => {
+                      const catalog = getCosmeticCatalogEntry(
+                        cosmetic.cosmeticCode
+                      );
+                      if (!catalog) return null;
+                      const equippedNow = isCosmeticEquipped(
+                        cosmetic.cosmeticSlot,
+                        cosmetic.cosmeticCode
+                      );
+                      const busy = equippingCode === cosmetic.cosmeticCode;
+
+                      return (
+                        <div
+                          key={cosmetic.cosmeticCode}
+                          className={`rounded-2xl border p-3 flex items-center gap-3 transition-colors ${
+                            equippedNow
+                              ? 'border-[#0066FF]/70 bg-blue-50/70 dark:bg-blue-950/30'
+                              : 'border-gray-200/80 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/40'
+                          }`}
+                        >
+                          <img
+                            src={catalog.imageUrl}
+                            alt={catalog.name}
+                            referrerPolicy="no-referrer"
+                            draggable={false}
+                            className="w-11 h-11 rounded-xl object-cover shrink-0 ring-1 ring-gray-200 dark:ring-gray-700"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white truncate">
+                              {catalog.name}
+                            </p>
+                            <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate">
+                              {catalog.slotLabel}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={Boolean(equippingCode)}
+                            onClick={() =>
+                              void handleToggleCosmetic(
+                                cosmetic.cosmeticSlot,
+                                cosmetic.cosmeticCode,
+                                equippedNow
+                              )
+                            }
+                            className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition-colors cursor-pointer disabled:opacity-50 ${
+                              equippedNow
+                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                : 'bg-[#0066FF] hover:bg-[#0052CC] text-white'
+                            }`}
+                          >
+                            {busy
+                              ? 'Bekleyin...'
+                              : equippedNow
+                                ? 'Aktif (Kaldır)'
+                                : 'Kullan'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {inventoryLoading ? (
                 <div className="rounded-xl border border-gray-100 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/40 p-4 flex items-center justify-center gap-2 text-xs text-gray-500 dark:text-gray-400">
                   <Loader2 className="w-4 h-4 animate-spin text-[#0066FF]" />
                   <span>Envanter yükleniyor...</span>
                 </div>
-              ) : inventory.length === 0 ? (
+              ) : inventory.length === 0 && ownedCosmetics.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-800/30 p-4 text-center space-y-1">
                   <p className="text-xs font-semibold text-gray-700 dark:text-gray-200">
                     Envanterin şu an boş
                   </p>
                   <p className="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
-                    Talko’dan gelen ❄️ Kar Sürprizi hediyelerini açarak ödül
-                    kazanabilir ve buradan arkadaşlarına gönderebilirsin.
+                    Talko’dan gelen ❄️ Kar Sürprizi hediyelerini veya Kar
+                    Festivali ödüllerini kazanarak burada kullanabilirsin.
                   </p>
                 </div>
-              ) : (
+              ) : inventory.length > 0 ? (
                 <div className="space-y-2.5">
                   {inventory.map((item) => {
                     const catalog = getRewardCatalogEntry(item.rewardCode);
@@ -933,7 +1150,7 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                     );
                   })}
                 </div>
-              )}
+              ) : null}
             </div>
 
             {/* Mesaj Ses Ayarları */}

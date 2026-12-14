@@ -15,6 +15,7 @@ import { OwnProfileModal } from './components/OwnProfileModal';
 import { TalkoLogo } from './components/TalkoLogo';
 import { UserProfileCardModal } from './components/UserProfileCardModal';
 import { UsersPanel } from './components/UsersPanel';
+import { WinterFestivalModal } from './components/WinterFestivalModal';
 import { isVerifiedOfficialSession } from './lib/announcements';
 import {
   formatGiftConversationPreview,
@@ -71,11 +72,19 @@ import {
   type SoundPreferences,
 } from './lib/sound';
 import { supabase } from './lib/supabase';
+import {
+  fetchMyConversationThemes,
+  fetchMyWinterFestivalState,
+  recordProfilePreferencePersonalization,
+  setConversationChatTheme,
+} from './lib/winterFestival';
 import type {
   ActiveTab,
   ChatMessageItem,
   ChatSummary,
+  ChatThemeKey,
   ConversationParticipantReceipt,
+  EquippedWinterCosmetics,
   MessageRecord,
   ModalKind,
   MyModerationStatus,
@@ -84,6 +93,7 @@ import type {
   ThemeMode,
   UserDirectoryItem,
   UserRole,
+  WinterFestivalUserState,
 } from './types/talko';
 
 const DEFAULT_MODERATION_STATUS: MyModerationStatus = {
@@ -279,6 +289,14 @@ export default function App() {
   >(null);
   const [staffPanelOpen, setStaffPanelOpen] = useState(false);
   const [announcementPanelOpen, setAnnouncementPanelOpen] = useState(false);
+  const [winterFestivalState, setWinterFestivalState] =
+    useState<WinterFestivalUserState | null>(null);
+  const [winterFestivalOpen, setWinterFestivalOpen] = useState(false);
+  const [winterFestivalTargetEventId, setWinterFestivalTargetEventId] =
+    useState<string | null>(null);
+  const [conversationThemes, setConversationThemes] = useState<
+    Record<string, ChatThemeKey>
+  >({});
 
   const activeConversationIdRef = useRef<string | null>(null);
   const currentUserIdRef = useRef<string | null>(null);
@@ -367,10 +385,23 @@ export default function App() {
 
   const handleToggleSentSound = useCallback((enabled: boolean) => {
     setSoundPrefs(setSoundPreference('sent', enabled));
+    if (currentUserIdRef.current) {
+      void recordProfilePreferencePersonalization('sent_sound');
+    }
   }, []);
 
   const handleToggleReceivedSound = useCallback((enabled: boolean) => {
     setSoundPrefs(setSoundPreference('received', enabled));
+    if (currentUserIdRef.current) {
+      void recordProfilePreferencePersonalization('received_sound');
+    }
+  }, []);
+
+  const handleThemeChange = useCallback((nextTheme: ThemeMode) => {
+    setTheme(nextTheme);
+    if (currentUserIdRef.current) {
+      void recordProfilePreferencePersonalization('theme_mode');
+    }
   }, []);
 
   // Persist & listen to real Supabase Auth session
@@ -438,6 +469,10 @@ export default function App() {
         setModerationResolvedUserId(null);
         setStaffPanelOpen(false);
         setAnnouncementPanelOpen(false);
+        setWinterFestivalState(null);
+        setWinterFestivalOpen(false);
+        setWinterFestivalTargetEventId(null);
+        setConversationThemes({});
         wasBannedRef.current = false;
       }
     });
@@ -678,6 +713,10 @@ export default function App() {
         setProfileCardUser(null);
         setGroupInfoModalOpen(false);
         setActiveModal(null);
+        setWinterFestivalOpen(false);
+        setWinterFestivalState(null);
+        setWinterFestivalTargetEventId(null);
+        setConversationThemes({});
         setActiveConversationId(null);
         setActiveMessages([]);
         setHasMoreMessages(false);
@@ -697,11 +736,14 @@ export default function App() {
         return;
       }
 
-      const [ownRes, dirRes, convRes] = await Promise.all([
-        fetchOwnProfile(userId),
-        fetchDirectoryProfiles(userId),
-        fetchMyConversations(),
-      ]);
+      const [ownRes, dirRes, convRes, festivalRes, chatThemesMap] =
+        await Promise.all([
+          fetchOwnProfile(userId),
+          fetchDirectoryProfiles(userId),
+          fetchMyConversations(),
+          fetchMyWinterFestivalState(),
+          fetchMyConversationThemes(),
+        ]);
 
       if (currentUserIdRef.current !== userId) return;
 
@@ -714,6 +756,11 @@ export default function App() {
       setConversations(convRes.chats);
       setConversationsError(convRes.error);
       setConversationsLoading(false);
+
+      if (!festivalRes.error) {
+        setWinterFestivalState(festivalRes.state);
+      }
+      setConversationThemes(chatThemesMap);
 
       if (!convRes.error && convRes.chats.length > 0) {
         void markConversationsDelivered(convRes.chats.map((c) => c.id));
@@ -829,6 +876,10 @@ export default function App() {
       setProfileCardUser(null);
       setGroupInfoModalOpen(false);
       setActiveModal(null);
+      setWinterFestivalOpen(false);
+      setWinterFestivalState(null);
+      setWinterFestivalTargetEventId(null);
+      setConversationThemes({});
       setTypingUsersById({});
     } else if (prevBanned && !nextBanned) {
       void loadUserContext(userId);
@@ -1462,6 +1513,53 @@ export default function App() {
         },
         () => {
           void refreshModerationStatus();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'winter_festival_events',
+        },
+        () => {
+          void fetchMyWinterFestivalState().then((res) => {
+            if (currentUserIdRef.current === userId && !res.error) {
+              setWinterFestivalState(res.state);
+            }
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'winter_festival_participants',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          void fetchMyWinterFestivalState().then((res) => {
+            if (currentUserIdRef.current === userId && !res.error) {
+              setWinterFestivalState(res.state);
+            }
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'winter_festival_user_missions',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          void fetchMyWinterFestivalState().then((res) => {
+            if (currentUserIdRef.current === userId && !res.error) {
+              setWinterFestivalState(res.state);
+            }
+          });
         }
       )
       .subscribe((status) => {
@@ -2759,6 +2857,59 @@ export default function App() {
     return map;
   }, [directoryUsers, groupParticipants, ownProfile]);
 
+  const handleOpenWinterFestival = useCallback(
+    (eventId?: string | null) => {
+      setWinterFestivalTargetEventId(eventId ?? null);
+      setWinterFestivalOpen(true);
+    },
+    []
+  );
+
+  const handleChangeChatTheme = useCallback(
+    async (nextTheme: ChatThemeKey) => {
+      const convId = activeConversationIdRef.current;
+      const userId = currentUserIdRef.current;
+      if (!convId || !userId) return;
+
+      const res = await setConversationChatTheme({
+        conversationId: convId,
+        chatTheme: nextTheme,
+      });
+      if (res.error || !res.chatTheme) {
+        setSendError(res.error || 'Sohbet teması değiştirilemedi.');
+        return;
+      }
+
+      setConversationThemes((prev) => ({
+        ...prev,
+        [convId]: res.chatTheme!,
+      }));
+
+      const festRes = await fetchMyWinterFestivalState();
+      if (currentUserIdRef.current === userId && !festRes.error) {
+        setWinterFestivalState(festRes.state);
+      }
+    },
+    []
+  );
+
+  const handleCosmeticsChanged = useCallback(
+    (equipped: EquippedWinterCosmetics) => {
+      setOwnProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              equipped_avatar_frame: equipped.avatarFrame,
+              equipped_profile_badge: equipped.profileBadge,
+              equipped_avatar_effect: equipped.avatarEffect,
+              equipped_profile_theme: equipped.profileTheme,
+            }
+          : prev
+      );
+    },
+    []
+  );
+
   const activeTypingUsers = useMemo<TypingUserInfo[]>(() => {
     if (targetIsBanned || (targetIsOfficial && !effectiveIsOfficial)) return [];
     return Object.entries(typingUsersById).map(([id, info]) => ({
@@ -2831,7 +2982,13 @@ export default function App() {
         verifiedBadgeUrl={verifiedBadgeUrl}
         onClose={() => setAnnouncementPanelOpen(false)}
         onAnnouncementSent={async () => {
-          await refreshConversations();
+          const [, festRes] = await Promise.all([
+            refreshConversations(),
+            fetchMyWinterFestivalState(),
+          ]);
+          if (!festRes.error) {
+            setWinterFestivalState(festRes.state);
+          }
         }}
       />
     );
@@ -2914,6 +3071,25 @@ export default function App() {
     workspaceMode === 'group'
       ? activeConversationId
       : (selectedUser?.id ?? activeConversationId ?? null);
+  const activeTargetCosmetics: EquippedWinterCosmetics | null =
+    workspaceMode === 'chat' && !targetIsBanned && activeTargetUserId
+      ? {
+          avatarFrame:
+            participantsById[activeTargetUserId]?.equippedAvatarFrame ?? null,
+          profileBadge:
+            participantsById[activeTargetUserId]?.equippedProfileBadge ?? null,
+          avatarEffect:
+            participantsById[activeTargetUserId]?.equippedAvatarEffect ?? null,
+          profileTheme:
+            participantsById[activeTargetUserId]?.equippedProfileTheme ?? null,
+        }
+      : null;
+  const activeChatTheme: ChatThemeKey = activeConversationId
+    ? (conversationThemes[activeConversationId] ?? 'default')
+    : 'default';
+  const hasPublicWinterFestival = Boolean(winterFestivalState?.event);
+  const winterFestivalIsActive =
+    winterFestivalState?.event?.status === 'active';
 
   return (
     <div className="h-dvh w-full flex overflow-hidden bg-slate-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 transition-colors">
@@ -2936,6 +3112,9 @@ export default function App() {
               userRole={effectiveUserRole}
               canSendAnnouncements={canAccessAnnouncementPanel}
               verifiedBadgeUrl={verifiedBadgeUrl}
+              usersById={participantsById}
+              hasPublicWinterFestival={hasPublicWinterFestival}
+              onOpenWinterFestival={() => handleOpenWinterFestival()}
               searchQuery={chatSearch}
               onSearchChange={setChatSearch}
               onOpenUsers={() => handleTabChange('users')}
@@ -2964,6 +3143,8 @@ export default function App() {
               onlineUserIds={onlineUserIds}
               loading={directoryLoading}
               error={directoryError}
+              hasPublicWinterFestival={hasPublicWinterFestival}
+              onOpenWinterFestival={() => handleOpenWinterFestival()}
               onOpenOwnProfile={() => setOwnProfileOpen(true)}
               onOpenStaffPanel={
                 effectiveUserRole === 'admin' ||
@@ -3007,6 +3188,8 @@ export default function App() {
           targetIsVerified={targetIsVerified}
           targetIsBanned={targetIsBanned}
           targetIsOfficial={targetIsOfficial}
+          targetCosmetics={activeTargetCosmetics}
+          activeChatTheme={activeChatTheme}
           viewerIsOfficial={effectiveIsOfficial}
           verifiedBadgeUrl={verifiedBadgeUrl}
           activeMute={moderationStatus.activeMute}
@@ -3034,6 +3217,10 @@ export default function App() {
             moderationSchemaReady ? handleReportMessage : undefined
           }
           onOpenOfficialGift={handleOpenOfficialGift}
+          onChangeChatTheme={
+            activeConversationId ? handleChangeChatTheme : undefined
+          }
+          onOpenWinterFestival={handleOpenWinterFestival}
           onTypingChange={handleTypingChange}
           onOpenTargetProfile={
             workspaceMode === 'group' && activeConversationId
@@ -3164,12 +3351,34 @@ export default function App() {
         directoryUsers={directoryUsers}
         onRewardSentToFriend={handleRewardSentToFriend}
         theme={theme}
-        onThemeChange={setTheme}
+        onThemeChange={handleThemeChange}
         sentSoundEnabled={soundPrefs.sentEnabled}
         receivedSoundEnabled={soundPrefs.receivedEnabled}
         onSentSoundChange={handleToggleSentSound}
         onReceivedSoundChange={handleToggleReceivedSound}
+        hasPublicWinterFestival={hasPublicWinterFestival}
+        winterFestivalActive={winterFestivalIsActive}
+        onOpenWinterFestival={() => handleOpenWinterFestival()}
+        onCosmeticsChanged={handleCosmeticsChanged}
         onSignOut={handleSignOut}
+      />
+
+      <WinterFestivalModal
+        open={winterFestivalOpen}
+        targetEventId={winterFestivalTargetEventId}
+        initialState={winterFestivalState}
+        onClose={() => setWinterFestivalOpen(false)}
+        onStateUpdated={(next) => setWinterFestivalState(next)}
+        onOpenInventory={() => setOwnProfileOpen(true)}
+        onCosmeticUnlocked={async () => {
+          const uid = currentUserIdRef.current;
+          if (uid) {
+            const ownRes = await fetchOwnProfile(uid);
+            if (currentUserIdRef.current === uid && ownRes.profile) {
+              setOwnProfile(ownRes.profile);
+            }
+          }
+        }}
       />
 
       <ActionSheetModal

@@ -26,8 +26,11 @@ const BASE_MESSAGE_SELECT_FIELDS =
 const ANNOUNCEMENT_MESSAGE_SELECT_FIELDS =
   `${BASE_MESSAGE_SELECT_FIELDS}, is_announcement, announcement_id`;
 
-const MESSAGE_SELECT_FIELDS =
+const GIFT_MESSAGE_SELECT_FIELDS =
   `${ANNOUNCEMENT_MESSAGE_SELECT_FIELDS}, gift_delivery_id, reward_share_id`;
+
+const MESSAGE_SELECT_FIELDS =
+  `${GIFT_MESSAGE_SELECT_FIELDS}, festival_event_id`;
 
 const SIGNED_URL_TTL_SECONDS = 3600;
 const SIGNED_URL_CACHE_MS = 50 * 60 * 1000;
@@ -189,6 +192,7 @@ export function mapMessageRecordToItem(
     announcementId: record.announcement_id ?? null,
     giftDeliveryId: isDeleted ? null : (record.gift_delivery_id ?? null),
     rewardShareId: isDeleted ? null : (record.reward_share_id ?? null),
+    festivalEventId: record.festival_event_id ?? null,
     giftDelivery: isDeleted ? null : (record.gift_delivery ?? null),
     rewardShare: isDeleted ? null : (record.reward_share ?? null),
     createdAt: record.created_at,
@@ -602,6 +606,7 @@ export async function fetchConversationMessages(
 
     if (primaryRes.error) {
       if (
+        isMissingRpcOrColumnError(primaryRes.error, 'festival_event_id') ||
         isMissingRpcOrColumnError(primaryRes.error, 'gift_delivery_id') ||
         isMissingRpcOrColumnError(primaryRes.error, 'reward_share_id') ||
         isMissingRpcOrColumnError(primaryRes.error, 'is_announcement') ||
@@ -615,12 +620,17 @@ export async function fetchConversationMessages(
         const useBase =
           isMissingRpcOrColumnError(primaryRes.error, 'is_announcement') ||
           isMissingRpcOrColumnError(primaryRes.error, 'announcement_id');
+        const useAnnouncementOnly =
+          isMissingRpcOrColumnError(primaryRes.error, 'gift_delivery_id') ||
+          isMissingRpcOrColumnError(primaryRes.error, 'reward_share_id');
         let fallbackRes = await buildQuery(
           useLegacy
             ? LEGACY_MESSAGE_SELECT_FIELDS
             : useBase
               ? BASE_MESSAGE_SELECT_FIELDS
-              : ANNOUNCEMENT_MESSAGE_SELECT_FIELDS
+              : useAnnouncementOnly
+                ? ANNOUNCEMENT_MESSAGE_SELECT_FIELDS
+                : GIFT_MESSAGE_SELECT_FIELDS
         );
 
         if (
@@ -729,6 +739,7 @@ export async function sendPersistentMessage(params: {
 
       if (primaryInsert.error) {
         if (
+          isMissingRpcOrColumnError(primaryInsert.error, 'festival_event_id') ||
           isMissingRpcOrColumnError(primaryInsert.error, 'gift_delivery_id') ||
           isMissingRpcOrColumnError(primaryInsert.error, 'reward_share_id') ||
           isMissingRpcOrColumnError(primaryInsert.error, 'is_announcement') ||
@@ -742,6 +753,9 @@ export async function sendPersistentMessage(params: {
           const useBase =
             isMissingRpcOrColumnError(primaryInsert.error, 'is_announcement') ||
             isMissingRpcOrColumnError(primaryInsert.error, 'announcement_id');
+          const useAnnouncementOnly =
+            isMissingRpcOrColumnError(primaryInsert.error, 'gift_delivery_id') ||
+            isMissingRpcOrColumnError(primaryInsert.error, 'reward_share_id');
           const fallbackInsert = await supabase
             .from('messages')
             .insert(payload)
@@ -750,7 +764,9 @@ export async function sendPersistentMessage(params: {
                 ? LEGACY_MESSAGE_SELECT_FIELDS
                 : useBase
                   ? BASE_MESSAGE_SELECT_FIELDS
-                  : ANNOUNCEMENT_MESSAGE_SELECT_FIELDS
+                  : useAnnouncementOnly
+                    ? ANNOUNCEMENT_MESSAGE_SELECT_FIELDS
+                    : GIFT_MESSAGE_SELECT_FIELDS
             )
             .single();
 
@@ -925,7 +941,8 @@ export async function sendDirectImageMessage(params: {
 
     if (
       primaryInsert.error &&
-      (isMissingRpcOrColumnError(primaryInsert.error, 'gift_delivery_id') ||
+      (isMissingRpcOrColumnError(primaryInsert.error, 'festival_event_id') ||
+        isMissingRpcOrColumnError(primaryInsert.error, 'gift_delivery_id') ||
         isMissingRpcOrColumnError(primaryInsert.error, 'reward_share_id') ||
         isMissingRpcOrColumnError(primaryInsert.error, 'is_announcement') ||
         isMissingRpcOrColumnError(primaryInsert.error, 'announcement_id') ||
@@ -938,6 +955,9 @@ export async function sendDirectImageMessage(params: {
       const useBase =
         isMissingRpcOrColumnError(primaryInsert.error, 'is_announcement') ||
         isMissingRpcOrColumnError(primaryInsert.error, 'announcement_id');
+      const useAnnouncementOnly =
+        isMissingRpcOrColumnError(primaryInsert.error, 'gift_delivery_id') ||
+        isMissingRpcOrColumnError(primaryInsert.error, 'reward_share_id');
       const fallbackInsert = await supabase
         .from('messages')
         .insert(imagePayload)
@@ -946,7 +966,9 @@ export async function sendDirectImageMessage(params: {
             ? LEGACY_MESSAGE_SELECT_FIELDS
             : useBase
               ? BASE_MESSAGE_SELECT_FIELDS
-              : ANNOUNCEMENT_MESSAGE_SELECT_FIELDS
+              : useAnnouncementOnly
+                ? ANNOUNCEMENT_MESSAGE_SELECT_FIELDS
+                : GIFT_MESSAGE_SELECT_FIELDS
         )
         .single();
 

@@ -14,6 +14,11 @@ import { OfficialBadge } from './OfficialBadge';
 import { PresenceDot } from './PresenceDot';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
+import {
+  CosmeticAvatarFrame,
+  CosmeticProfileBadge,
+  CosmeticProfileCover,
+} from './WinterCosmeticDecor';
 
 interface UserProfileCardModalProps {
   open: boolean;
@@ -183,24 +188,32 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
 
         {/* Scrollable Card Body */}
         <div className="overflow-y-auto talko-scroll">
-          <div className="h-24 bg-[#0066FF] dark:bg-blue-700" />
+          <CosmeticProfileCover
+            profileTheme={liveUser.equippedProfileTheme}
+            heightClass="h-24"
+          />
 
           <div className="px-5 pb-6">
             <div className="-mt-12 mb-4">
               <div className="relative inline-block">
-                <div className="w-24 h-24 rounded-full bg-blue-100 dark:bg-gray-800 border-4 border-white dark:border-gray-900 flex items-center justify-center text-[#0066FF] dark:text-blue-400 shadow-sm overflow-hidden">
+                <CosmeticAvatarFrame
+                  size="2xl"
+                  avatarFrame={liveUser.equippedAvatarFrame}
+                  avatarEffect={liveUser.equippedAvatarEffect}
+                  innerClassName="bg-blue-100 dark:bg-gray-800 border-4 border-white dark:border-gray-900 text-[#0066FF] dark:text-blue-400 shadow-sm"
+                >
                   <UserAvatar
                     src={liveUser.avatarUrl}
                     alt={trimmedDisplayName || trimmedUsername || 'Kullanıcı'}
                     iconClassName="w-10 h-10"
                     iconStrokeWidth={1.75}
                   />
-                </div>
+                </CosmeticAvatarFrame>
                 {!isOfficial && (
                   <PresenceDot
                     isOnline={statusInfo.isOnline}
                     size="lg"
-                    className="absolute bottom-0.5 right-0.5"
+                    className="absolute bottom-0.5 right-0.5 z-10"
                   />
                 )}
               </div>
@@ -231,6 +244,10 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
                       size="md"
                     />
                   )}
+                  <CosmeticProfileBadge
+                    profileBadge={liveUser.equippedProfileBadge}
+                    size="md"
+                  />
                   {liveUser.role === 'admin' && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-900 text-white dark:bg-blue-600">
                       <ShieldCheck className="w-3 h-3" />

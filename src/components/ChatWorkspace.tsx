@@ -21,11 +21,13 @@ import {
   Lock,
   MessageSquarePlus,
   MoreVertical,
+  Palette,
   Pencil,
   RefreshCw,
   RotateCcw,
   SendHorizontal,
   Smile,
+  Snowflake,
   Trash2,
   User,
   VolumeX,
@@ -47,10 +49,16 @@ import {
   formatTypingBubbleLabel,
   type TypingUserInfo,
 } from '../lib/presence';
+import {
+  CHAT_THEME_OPTIONS,
+  getChatThemeOption,
+} from '../lib/winterFestival';
 import type {
   ActiveMuteInfo,
   ChatMessageItem,
+  ChatThemeKey,
   ConversationParticipantReceipt,
+  EquippedWinterCosmetics,
   UserDirectoryItem,
 } from '../types/talko';
 import { EmojiPicker } from './EmojiPicker';
@@ -65,6 +73,10 @@ import { SnowSurpriseGiftCard } from './SnowSurpriseGiftCard';
 import { TalkoLogo } from './TalkoLogo';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
+import {
+  CosmeticAvatarFrame,
+  CosmeticProfileBadge,
+} from './WinterCosmeticDecor';
 
 interface PendingImageState {
   file: File;
@@ -103,6 +115,8 @@ interface ChatWorkspaceProps {
   targetIsVerified?: boolean;
   targetIsBanned?: boolean;
   targetIsOfficial?: boolean;
+  targetCosmetics?: EquippedWinterCosmetics | null;
+  activeChatTheme?: ChatThemeKey;
   viewerIsOfficial?: boolean;
   verifiedBadgeUrl?: string | null;
   activeMute?: ActiveMuteInfo | null;
@@ -138,6 +152,8 @@ interface ChatWorkspaceProps {
   onOpenOfficialGift?: (
     giftDeliveryId: string
   ) => Promise<{ ok: boolean; error: string | null }>;
+  onChangeChatTheme?: (theme: ChatThemeKey) => Promise<void> | void;
+  onOpenWinterFestival?: (eventId?: string | null) => void;
   onTypingChange?: (isTyping: boolean) => void;
   onOpenTargetProfile?: () => void;
   onOpenMemberProfile?: (member: UserDirectoryItem) => void;
@@ -492,6 +508,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   targetIsVerified = false,
   targetIsBanned = false,
   targetIsOfficial = false,
+  targetCosmetics = null,
+  activeChatTheme = 'default',
   viewerIsOfficial = false,
   verifiedBadgeUrl = null,
   activeMute = null,
@@ -517,6 +535,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onDeleteMessage,
   onReportMessage,
   onOpenOfficialGift,
+  onChangeChatTheme,
+  onOpenWinterFestival,
   onTypingChange,
   onOpenTargetProfile,
   onOpenMemberProfile,
@@ -525,6 +545,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 }) => {
   const [draft, setDraft] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [savingTheme, setSavingTheme] = useState(false);
   const [pendingImage, setPendingImage] = useState<PendingImageState | null>(
     null
   );
@@ -557,6 +579,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [currentDayKey, setCurrentDayKey] = useState<string>(
     () => getLocalDateKey(new Date().toISOString()) ?? ''
   );
+
+  useEffect(() => {
+    setThemeMenuOpen(false);
+  }, [targetKey]);
 
   useEffect(() => {
     const syncDayKey = () => {
@@ -1500,11 +1526,25 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     !savingEdit &&
     (Boolean(pendingImage) || Boolean(draft.trim()));
   const canOpenProfile = Boolean(onOpenTargetProfile) && !targetIsBanned;
+  const activeChatThemeOption = getChatThemeOption(activeChatTheme);
+
+  const handleSelectChatTheme = async (nextTheme: ChatThemeKey) => {
+    if (!onChangeChatTheme || savingTheme) return;
+    setSavingTheme(true);
+    try {
+      await onChangeChatTheme(nextTheme);
+      setThemeMenuOpen(false);
+    } finally {
+      setSavingTheme(false);
+    }
+  };
 
   return (
-    <div className="flex flex-col h-full min-h-0 min-w-0 bg-[#EFF4FB] dark:bg-[#0B1322] transition-colors">
+    <div
+      className={`flex flex-col h-full min-h-0 min-w-0 transition-colors ${activeChatThemeOption.viewportClass}`}
+    >
       {/* Classic Talko Chat Header */}
-      <header className="h-14 shrink-0 px-3 sm:px-4 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between gap-2 shadow-2xs min-w-0">
+      <header className="relative h-14 shrink-0 px-3 sm:px-4 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between gap-2 shadow-2xs min-w-0">
         <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             type="button"
@@ -1527,10 +1567,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               className="flex items-center gap-3 min-w-0 flex-1 text-left rounded-xl py-1 px-1.5 -ml-1.5 hover:bg-gray-100/80 dark:hover:bg-gray-800/70 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
             >
               <div className="relative shrink-0">
-                <div
-                  className={`w-10 h-10 bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center overflow-hidden ${
-                    mode === 'group' ? 'rounded-xl' : 'rounded-full'
-                  }`}
+                <CosmeticAvatarFrame
+                  size="sm"
+                  isGroup={mode === 'group'}
+                  avatarFrame={
+                    mode === 'chat' && !targetIsBanned
+                      ? targetCosmetics?.avatarFrame
+                      : null
+                  }
+                  avatarEffect={
+                    mode === 'chat' && !targetIsBanned
+                      ? targetCosmetics?.avatarEffect
+                      : null
+                  }
+                  innerClassName="bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400"
                 >
                   <UserAvatar
                     src={targetAvatarUrl}
@@ -1539,12 +1589,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     iconClassName="w-5 h-5"
                     iconStrokeWidth={1.85}
                   />
-                </div>
+                </CosmeticAvatarFrame>
                 {mode === 'chat' && !targetIsOfficial && (
                   <PresenceDot
                     isOnline={targetIsOnline}
                     size="xs"
-                    className="absolute -bottom-0.5 -right-0.5"
+                    className="absolute -bottom-0.5 -right-0.5 z-10"
                   />
                 )}
               </div>
@@ -1564,6 +1614,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         size="sm"
                       />
                     ))}
+                  {mode === 'chat' && !targetIsBanned && (
+                    <CosmeticProfileBadge
+                      profileBadge={targetCosmetics?.profileBadge}
+                      size="xs"
+                    />
+                  )}
                 </div>
                 {mode === 'chat' && targetIsOfficial ? (
                   <p className="text-xs font-semibold text-[#0066FF] dark:text-blue-400 truncate">
@@ -1591,10 +1647,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           ) : (
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <div className="relative shrink-0">
-                <div
-                  className={`w-10 h-10 bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center overflow-hidden ${
-                    mode === 'group' ? 'rounded-xl' : 'rounded-full'
-                  }`}
+                <CosmeticAvatarFrame
+                  size="sm"
+                  isGroup={mode === 'group'}
+                  avatarFrame={
+                    mode === 'chat' && !targetIsBanned
+                      ? targetCosmetics?.avatarFrame
+                      : null
+                  }
+                  avatarEffect={
+                    mode === 'chat' && !targetIsBanned
+                      ? targetCosmetics?.avatarEffect
+                      : null
+                  }
+                  innerClassName="bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400"
                 >
                   <UserAvatar
                     src={targetAvatarUrl}
@@ -1603,12 +1669,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     iconClassName="w-5 h-5"
                     iconStrokeWidth={1.85}
                   />
-                </div>
+                </CosmeticAvatarFrame>
                 {mode === 'chat' && !targetIsBanned && !targetIsOfficial && (
                   <PresenceDot
                     isOnline={targetIsOnline}
                     size="xs"
-                    className="absolute -bottom-0.5 -right-0.5"
+                    className="absolute -bottom-0.5 -right-0.5 z-10"
                   />
                 )}
               </div>
@@ -1629,6 +1695,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         size="sm"
                       />
                     ))}
+                  {mode === 'chat' && !targetIsBanned && (
+                    <CosmeticProfileBadge
+                      profileBadge={targetCosmetics?.profileBadge}
+                      size="xs"
+                    />
+                  )}
                 </div>
                 {mode === 'chat' && !targetIsBanned && targetIsOfficial ? (
                   <p className="text-xs font-semibold text-[#0066FF] dark:text-blue-400 truncate">
@@ -1657,6 +1729,76 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </div>
           )}
         </div>
+
+        {onChangeChatTheme && (
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setThemeMenuOpen((prev) => !prev)}
+              aria-label="Sohbet temasını kişiselleştir"
+              aria-expanded={themeMenuOpen}
+              title="Sohbet Teması"
+              className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                themeMenuOpen || activeChatTheme !== 'default'
+                  ? 'border-[#0066FF]/60 bg-blue-50 dark:bg-blue-950/50 text-[#0066FF] dark:text-sky-300'
+                  : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Tema</span>
+            </button>
+
+            {themeMenuOpen && (
+              <div
+                role="dialog"
+                aria-label="Sohbet teması seçimi"
+                className="absolute right-0 top-12 z-40 w-60 rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-xl p-3 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-gray-900 dark:text-white">
+                    Sohbet Teması
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setThemeMenuOpen(false)}
+                    aria-label="Tema menüsünü kapat"
+                    className="w-6 h-6 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="space-y-1">
+                  {CHAT_THEME_OPTIONS.map((option) => {
+                    const selected = activeChatTheme === option.key;
+                    return (
+                      <button
+                        key={option.key}
+                        type="button"
+                        disabled={savingTheme}
+                        onClick={() => void handleSelectChatTheme(option.key)}
+                        className={`w-full min-h-[38px] px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold transition-colors cursor-pointer ${
+                          selected
+                            ? 'bg-blue-50 dark:bg-blue-950/60 text-[#0066FF] dark:text-sky-300 ring-1 ring-[#0066FF]/40'
+                            : 'hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-200'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            aria-hidden="true"
+                            className={`w-4 h-4 rounded-full shrink-0 border border-black/10 dark:border-white/15 ${option.swatchClass}`}
+                          />
+                          <span className="truncate">{option.label}</span>
+                        </span>
+                        {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </header>
 
       {/* Scrollable Message Viewport */}
@@ -1862,17 +2004,24 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               ? `${senderLabel} profil kartını aç`
                               : senderLabel
                           }
-                          className={`w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center shrink-0 overflow-hidden mb-0.5 ${
+                          className={`rounded-full shrink-0 mb-0.5 ${
                             groupSender && onOpenMemberProfile
                               ? 'cursor-pointer hover:ring-2 hover:ring-[#0066FF]/50'
                               : 'cursor-default'
                           }`}
                         >
-                          <UserAvatar
-                            src={groupSender?.avatarUrl}
-                            alt={senderLabel}
-                            iconClassName="w-3.5 h-3.5"
-                          />
+                          <CosmeticAvatarFrame
+                            size="xs"
+                            avatarFrame={groupSender?.equippedAvatarFrame}
+                            avatarEffect={groupSender?.equippedAvatarEffect}
+                            innerClassName="bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400"
+                          >
+                            <UserAvatar
+                              src={groupSender?.avatarUrl}
+                              alt={senderLabel}
+                              iconClassName="w-3.5 h-3.5"
+                            />
+                          </CosmeticAvatarFrame>
                         </button>
                       ) : (
                         <div className="w-7 shrink-0" aria-hidden="true" />
@@ -2006,6 +2155,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 size="xs"
                               />
                             )}
+                            <CosmeticProfileBadge
+                              profileBadge={groupSender?.equippedProfileBadge}
+                              size="xs"
+                            />
                           </div>
                         )}
 
@@ -2052,6 +2205,33 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                   {msg.body}
                                 </p>
                               ))}
+
+                            {msg.isAnnouncement &&
+                              msg.festivalEventId &&
+                              onOpenWinterFestival && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenWinterFestival(msg.festivalEventId);
+                                  }}
+                                  className="mt-2.5 w-full rounded-xl border border-sky-300/80 dark:border-sky-700/70 bg-gradient-to-r from-sky-50 via-blue-50 to-indigo-50 dark:from-sky-950/65 dark:via-blue-950/60 dark:to-indigo-950/55 hover:brightness-98 p-2.5 flex items-center justify-between gap-2.5 text-left transition-all cursor-pointer shadow-2xs"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div className="w-9 h-9 rounded-lg bg-[#0066FF] text-white flex items-center justify-center shrink-0 shadow-xs">
+                                      <Snowflake className="w-4 h-4" />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <p className="text-xs font-bold text-gray-900 dark:text-white truncate">
+                                        ❄️ Kar Festivali Başladı!
+                                      </p>
+                                      <p className="text-[11px] font-semibold text-[#0066FF] dark:text-sky-300 truncate">
+                                        Etkinlik ekranını aç ve katıl →
+                                      </p>
+                                    </div>
+                                  </div>
+                                </button>
+                              )}
                           </>
                         )}
 

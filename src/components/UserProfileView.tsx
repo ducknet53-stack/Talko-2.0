@@ -2,6 +2,11 @@ import React from 'react';
 import { ArrowLeft, MessageSquarePlus } from 'lucide-react';
 import type { UserDirectoryItem } from '../types/talko';
 import { UserAvatar } from './UserAvatar';
+import {
+  CosmeticAvatarFrame,
+  CosmeticProfileBadge,
+  CosmeticProfileCover,
+} from './WinterCosmeticDecor';
 
 interface UserProfileViewProps {
   user: UserDirectoryItem | null;
@@ -41,24 +46,38 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
       <div className="flex-1 min-h-0 overflow-y-auto talko-scroll px-4 sm:px-6 py-6">
         <div className="max-w-lg mx-auto space-y-4">
           <article className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 overflow-hidden shadow-xs">
-            <div className="h-24 bg-[#0066FF] dark:bg-blue-700" />
+            <CosmeticProfileCover
+              profileTheme={user?.equippedProfileTheme}
+              heightClass="h-24"
+            />
 
             <div className="px-5 pb-6">
               <div className="-mt-12 mb-4">
-                <div className="w-24 h-24 rounded-full bg-blue-100 dark:bg-gray-800 border-4 border-white dark:border-gray-900 flex items-center justify-center text-[#0066FF] dark:text-blue-400 shadow-sm overflow-hidden">
+                <CosmeticAvatarFrame
+                  size="2xl"
+                  avatarFrame={user?.equippedAvatarFrame}
+                  avatarEffect={user?.equippedAvatarEffect}
+                  innerClassName="bg-blue-100 dark:bg-gray-800 border-4 border-white dark:border-gray-900 text-[#0066FF] dark:text-blue-400 shadow-sm"
+                >
                   <UserAvatar
                     src={user?.avatarUrl}
                     alt={displayName}
                     iconClassName="w-10 h-10"
                     iconStrokeWidth={1.75}
                   />
-                </div>
+                </CosmeticAvatarFrame>
               </div>
 
               <div className="space-y-1 min-w-0">
-                <h3 className="font-display text-xl font-bold text-gray-900 dark:text-white break-words [overflow-wrap:anywhere]">
-                  {displayName}
-                </h3>
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <h3 className="font-display text-xl font-bold text-gray-900 dark:text-white break-words [overflow-wrap:anywhere]">
+                    {displayName}
+                  </h3>
+                  <CosmeticProfileBadge
+                    profileBadge={user?.equippedProfileBadge}
+                    size="md"
+                  />
+                </div>
                 <p className="text-sm font-medium text-[#0066FF] dark:text-blue-400 break-words [overflow-wrap:anywhere]">
                   @{username}
                 </p>

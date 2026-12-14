@@ -167,14 +167,33 @@ export function mapAuthError(errorInput: AuthErrorInput): string {
 const LEGACY_PROFILE_SELECT_FIELDS: string =
   'id, username, display_name, about, avatar_url, last_seen_at, created_at, updated_at';
 
-const PROFILE_SELECT_FIELDS: string =
+const BASE_PROFILE_SELECT_FIELDS: string =
   'id, username, display_name, about, avatar_url, role, is_verified, is_official, account_type, last_seen_at, created_at, updated_at';
+
+const PROFILE_SELECT_FIELDS: string =
+  `${BASE_PROFILE_SELECT_FIELDS}, equipped_avatar_frame, equipped_profile_badge, equipped_avatar_effect, equipped_profile_theme`;
 
 const LEGACY_DIRECTORY_SELECT_FIELDS: string =
   'id, username, display_name, about, avatar_url, last_seen_at, created_at';
 
-const DIRECTORY_SELECT_FIELDS: string =
+const BASE_DIRECTORY_SELECT_FIELDS: string =
   'id, username, display_name, about, avatar_url, role, is_verified, is_official, account_type, last_seen_at, created_at';
+
+const DIRECTORY_SELECT_FIELDS: string =
+  `${BASE_DIRECTORY_SELECT_FIELDS}, equipped_avatar_frame, equipped_profile_badge, equipped_avatar_effect, equipped_profile_theme`;
+
+function isMissingCosmeticColumnError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  const msg = (error.message ?? '').toLowerCase();
+  return (
+    msg.includes('equipped_avatar_frame') ||
+    msg.includes('equipped_profile_badge') ||
+    msg.includes('equipped_avatar_effect') ||
+    msg.includes('equipped_profile_theme')
+  );
+}
 
 function isMissingProfileColumnError(
   error: { code?: string; message?: string } | null | undefined
@@ -186,7 +205,8 @@ function isMissingProfileColumnError(
     msg.includes('is_verified') ||
     msg.includes('is_official') ||
     msg.includes('account_type') ||
-    msg.includes('column profiles.role')
+    msg.includes('column profiles.role') ||
+    isMissingCosmeticColumnError(error)
   );
 }
 
@@ -208,6 +228,10 @@ export function mapProfileToDirectoryItem(
     isVerified: Boolean(profile.is_verified),
     isOfficial,
     accountType: isOfficial ? 'official' : 'standard',
+    equippedAvatarFrame: profile.equipped_avatar_frame ?? null,
+    equippedProfileBadge: profile.equipped_profile_badge ?? null,
+    equippedAvatarEffect: profile.equipped_avatar_effect ?? null,
+    equippedProfileTheme: profile.equipped_profile_theme ?? null,
     createdAt: profile.created_at ?? null,
     lastSeenAt: profile.last_seen_at ?? null,
   };
@@ -300,9 +324,20 @@ export async function fetchOwnProfile(userId: string): Promise<{
     if (result.error && isMissingProfileColumnError(result.error)) {
       result = await supabase
         .from('profiles')
-        .select(LEGACY_PROFILE_SELECT_FIELDS)
+        .select(
+          isMissingCosmeticColumnError(result.error)
+            ? BASE_PROFILE_SELECT_FIELDS
+            : LEGACY_PROFILE_SELECT_FIELDS
+        )
         .eq('id', userId)
         .maybeSingle();
+      if (result.error && isMissingProfileColumnError(result.error)) {
+        result = await supabase
+          .from('profiles')
+          .select(LEGACY_PROFILE_SELECT_FIELDS)
+          .eq('id', userId)
+          .maybeSingle();
+      }
     }
 
     const { data, error } = result;
@@ -375,8 +410,20 @@ export async function upsertOwnProfile(input: {
         .from('profiles')
         .update(updatePayload)
         .eq('id', input.id)
-        .select(LEGACY_PROFILE_SELECT_FIELDS)
+        .select(
+          isMissingCosmeticColumnError(result.error)
+            ? BASE_PROFILE_SELECT_FIELDS
+            : LEGACY_PROFILE_SELECT_FIELDS
+        )
         .maybeSingle();
+      if (result.error && isMissingProfileColumnError(result.error)) {
+        result = await supabase
+          .from('profiles')
+          .update(updatePayload)
+          .eq('id', input.id)
+          .select(LEGACY_PROFILE_SELECT_FIELDS)
+          .maybeSingle();
+      }
     }
 
     if (!result.error && !result.data) {
@@ -479,10 +526,22 @@ export async function fetchDirectoryProfiles(
     if (result.error && isMissingProfileColumnError(result.error)) {
       result = await supabase
         .from('profiles')
-        .select(LEGACY_DIRECTORY_SELECT_FIELDS)
+        .select(
+          isMissingCosmeticColumnError(result.error)
+            ? BASE_DIRECTORY_SELECT_FIELDS
+            : LEGACY_DIRECTORY_SELECT_FIELDS
+        )
         .neq('id', currentUserId)
         .order('display_name', { ascending: true })
         .limit(100);
+      if (result.error && isMissingProfileColumnError(result.error)) {
+        result = await supabase
+          .from('profiles')
+          .select(LEGACY_DIRECTORY_SELECT_FIELDS)
+          .neq('id', currentUserId)
+          .order('display_name', { ascending: true })
+          .limit(100);
+      }
     }
 
     const { data, error } = result;
@@ -530,9 +589,20 @@ export async function fetchProfileById(profileId: string): Promise<{
     if (result.error && isMissingProfileColumnError(result.error)) {
       result = await supabase
         .from('profiles')
-        .select(LEGACY_DIRECTORY_SELECT_FIELDS)
+        .select(
+          isMissingCosmeticColumnError(result.error)
+            ? BASE_DIRECTORY_SELECT_FIELDS
+            : LEGACY_DIRECTORY_SELECT_FIELDS
+        )
         .eq('id', profileId)
         .maybeSingle();
+      if (result.error && isMissingProfileColumnError(result.error)) {
+        result = await supabase
+          .from('profiles')
+          .select(LEGACY_DIRECTORY_SELECT_FIELDS)
+          .eq('id', profileId)
+          .maybeSingle();
+      }
     }
 
     const { data, error } = result;

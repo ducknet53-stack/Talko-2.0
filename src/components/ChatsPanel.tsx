@@ -9,15 +9,25 @@ import {
   Search,
   Shield,
   ShieldCheck,
+  Snowflake,
   X,
 } from 'lucide-react';
 import { sortChatsByLatest } from '../lib/messages';
-import type { ChatSummary, ProfileRecord, UserRole } from '../types/talko';
+import type {
+  ChatSummary,
+  ProfileRecord,
+  UserDirectoryItem,
+  UserRole,
+} from '../types/talko';
 import { OfficialBadge } from './OfficialBadge';
 import { PresenceDot } from './PresenceDot';
 import { TalkoLogo } from './TalkoLogo';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
+import {
+  CosmeticAvatarFrame,
+  CosmeticProfileBadge,
+} from './WinterCosmeticDecor';
 
 interface ChatsPanelProps {
   chats: ChatSummary[];
@@ -29,6 +39,9 @@ interface ChatsPanelProps {
   userRole?: UserRole;
   canSendAnnouncements?: boolean;
   verifiedBadgeUrl?: string | null;
+  usersById?: Record<string, UserDirectoryItem>;
+  hasPublicWinterFestival?: boolean;
+  onOpenWinterFestival?: () => void;
   searchQuery: string;
   onSearchChange: (value: string) => void;
   onOpenUsers: () => void;
@@ -50,6 +63,9 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
     userRole = 'user',
     canSendAnnouncements = false,
     verifiedBadgeUrl = null,
+    usersById,
+    hasPublicWinterFestival = false,
+    onOpenWinterFestival,
     searchQuery,
     onSearchChange,
     onOpenUsers,
@@ -126,6 +142,19 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
               </button>
             )}
 
+            {hasPublicWinterFestival && onOpenWinterFestival && (
+              <button
+                type="button"
+                onClick={onOpenWinterFestival}
+                aria-label="Kar Festivali"
+                title="❄️ Kar Festivali"
+                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:brightness-105 text-white text-xs font-semibold inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+              >
+                <Snowflake className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden min-[380px]:inline">Festival</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onOpenNewGroup}
@@ -142,13 +171,20 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
               onClick={onOpenOwnProfile}
               aria-label="Profilim ve tema ayarları"
               title={ownProfile?.display_name || 'Profilim'}
-              className="w-10 h-10 rounded-full bg-blue-100 hover:bg-blue-200 dark:bg-blue-900/40 dark:hover:bg-blue-900/70 text-[#0066FF] dark:text-blue-400 flex items-center justify-center transition-colors cursor-pointer shrink-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
+              className="rounded-full transition-opacity hover:opacity-90 cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
             >
-              <UserAvatar
-                src={ownProfile?.avatar_url}
-                alt={ownProfile?.display_name || 'Profilim'}
-                iconClassName="w-5 h-5"
-              />
+              <CosmeticAvatarFrame
+                size="sm"
+                avatarFrame={ownProfile?.equipped_avatar_frame}
+                avatarEffect={ownProfile?.equipped_avatar_effect}
+                innerClassName="bg-blue-100 dark:bg-blue-900/40 text-[#0066FF] dark:text-blue-400"
+              >
+                <UserAvatar
+                  src={ownProfile?.avatar_url}
+                  alt={ownProfile?.display_name || 'Profilim'}
+                  iconClassName="w-5 h-5"
+                />
+              </CosmeticAvatarFrame>
             </button>
           </div>
         </header>
@@ -217,6 +253,10 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
               )}
               {filteredChats.map((chat) => {
                 const isSelected = selectedChatId === chat.id;
+                const otherCosmetics =
+                  !chat.isGroup && chat.otherUserId && !chat.otherIsBanned
+                    ? usersById?.[chat.otherUserId]
+                    : undefined;
                 return (
                   <button
                     key={chat.id}
@@ -229,10 +269,12 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                     }`}
                   >
                     <div className="relative shrink-0">
-                      <div
-                        className={`w-12 h-12 bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center overflow-hidden ${
-                          chat.isGroup ? 'rounded-2xl' : 'rounded-full'
-                        }`}
+                      <CosmeticAvatarFrame
+                        size="lg"
+                        isGroup={chat.isGroup}
+                        avatarFrame={otherCosmetics?.equippedAvatarFrame}
+                        avatarEffect={otherCosmetics?.equippedAvatarEffect}
+                        innerClassName="bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400"
                       >
                         <UserAvatar
                           src={chat.avatarUrl}
@@ -240,7 +282,7 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                           isGroup={chat.isGroup}
                           iconClassName="w-5 h-5"
                         />
-                      </div>
+                      </CosmeticAvatarFrame>
                       {!chat.isGroup &&
                         chat.otherUserId &&
                         !chat.otherIsBanned &&
@@ -248,7 +290,7 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                           <PresenceDot
                             isOnline={Boolean(onlineUserIds?.has(chat.otherUserId))}
                             size="sm"
-                            className="absolute -bottom-0.5 -right-0.5"
+                            className="absolute -bottom-0.5 -right-0.5 z-10"
                           />
                         )}
                     </div>
@@ -275,6 +317,12 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                                 size="xs"
                               />
                             ))}
+                          {!chat.isGroup && !chat.otherIsBanned && (
+                            <CosmeticProfileBadge
+                              profileBadge={otherCosmetics?.equippedProfileBadge}
+                              size="xs"
+                            />
+                          )}
                           {!chat.isGroup && chat.otherIsBanned && (
                             <span className="text-[11px] font-semibold text-red-600 dark:text-red-400 shrink-0">
                               • Banlı

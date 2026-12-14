@@ -411,6 +411,58 @@
   will-change: transform, opacity;
 }
 
+/* ❄️ Winter Festival Cosmetic Treatments (GPU-composited transform/opacity) */
+@keyframes talko-ice-orbit {
+  0% {
+    transform: rotate(0deg) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: rotate(180deg) scale(1.04);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+    opacity: 0.78;
+  }
+}
+
+@keyframes talko-aurora-shimmer {
+  0%,
+  100% {
+    transform: translateX(-8%) scale(1.02);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateX(8%) scale(1.06);
+    opacity: 0.85;
+  }
+}
+
+.talko-cosmetic-snowy-frame {
+  box-shadow:
+    0 0 0 2.5px rgba(224, 242, 254, 0.95),
+    0 0 0 4.5px rgba(56, 189, 248, 0.45),
+    0 4px 12px rgba(14, 165, 233, 0.28);
+}
+
+.dark .talko-cosmetic-snowy-frame {
+  box-shadow:
+    0 0 0 2.5px rgba(186, 230, 253, 0.92),
+    0 0 0 4.5px rgba(56, 189, 248, 0.5),
+    0 4px 14px rgba(2, 132, 199, 0.42);
+}
+
+.talko-cosmetic-ice-aura {
+  animation: talko-ice-orbit 7s linear infinite;
+  will-change: transform, opacity;
+}
+
+.talko-cosmetic-legendary-aurora {
+  animation: talko-aurora-shimmer 6.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 /* Respect reduced motion across all transitions */
 @media (prefers-reduced-motion: reduce) {
   *,

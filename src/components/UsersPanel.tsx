@@ -7,6 +7,7 @@ import {
   Search,
   Shield,
   ShieldCheck,
+  Snowflake,
   UserSearch,
   UserX,
   X,
@@ -22,6 +23,10 @@ import { PresenceDot } from './PresenceDot';
 import { TalkoLogo } from './TalkoLogo';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
+import {
+  CosmeticAvatarFrame,
+  CosmeticProfileBadge,
+} from './WinterCosmeticDecor';
 
 interface UsersPanelProps {
   users: UserDirectoryItem[];
@@ -32,6 +37,8 @@ interface UsersPanelProps {
   onlineUserIds?: Set<string>;
   loading: boolean;
   error: string | null;
+  hasPublicWinterFestival?: boolean;
+  onOpenWinterFestival?: () => void;
   onOpenOwnProfile: () => void;
   onOpenStaffPanel?: () => void;
   onOpenAnnouncementPanel?: () => void;
@@ -48,6 +55,8 @@ export const UsersPanel: React.FC<UsersPanelProps> = React.memo(
     onlineUserIds,
     loading,
     error,
+    hasPublicWinterFestival = false,
+    onOpenWinterFestival,
     onOpenOwnProfile,
     onOpenStaffPanel,
     onOpenAnnouncementPanel,
@@ -118,18 +127,38 @@ export const UsersPanel: React.FC<UsersPanelProps> = React.memo(
               </button>
             )}
 
+            {hasPublicWinterFestival && onOpenWinterFestival && (
+              <button
+                type="button"
+                onClick={onOpenWinterFestival}
+                aria-label="Kar Festivali"
+                title="❄️ Kar Festivali"
+                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-blue-600 hover:brightness-105 text-white text-xs font-semibold inline-flex items-center gap-1 shadow-2xs transition-all cursor-pointer whitespace-nowrap"
+              >
+                <Snowflake className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden min-[380px]:inline">Festival</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onOpenOwnProfile}
               aria-label="Profilim ve tema ayarları"
               title={ownProfile?.display_name || 'Profilim'}
-              className="w-10 h-10 rounded-full bg-blue-100 hover:bg-blue-200 dark:bg-blue-900/40 dark:hover:bg-blue-900/70 text-[#0066FF] dark:text-blue-400 flex items-center justify-center transition-colors cursor-pointer shrink-0 overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
+              className="rounded-full transition-opacity hover:opacity-90 cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
             >
-              <UserAvatar
-                src={ownProfile?.avatar_url}
-                alt={ownProfile?.display_name || 'Profilim'}
-                iconClassName="w-5 h-5"
-              />
+              <CosmeticAvatarFrame
+                size="sm"
+                avatarFrame={ownProfile?.equipped_avatar_frame}
+                avatarEffect={ownProfile?.equipped_avatar_effect}
+                innerClassName="bg-blue-100 dark:bg-blue-900/40 text-[#0066FF] dark:text-blue-400"
+              >
+                <UserAvatar
+                  src={ownProfile?.avatar_url}
+                  alt={ownProfile?.display_name || 'Profilim'}
+                  iconClassName="w-5 h-5"
+                />
+              </CosmeticAvatarFrame>
             </button>
           </div>
         </header>
@@ -199,18 +228,23 @@ export const UsersPanel: React.FC<UsersPanelProps> = React.memo(
                     className="w-full flex items-center gap-3 p-3 rounded-xl border border-gray-100 dark:border-gray-800 hover:bg-blue-50/70 dark:hover:bg-blue-950/30 hover:border-blue-200 dark:hover:border-blue-900/50 transition-colors text-left min-w-0 cursor-pointer"
                   >
                     <div className="relative shrink-0">
-                      <div className="w-11 h-11 rounded-full bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center overflow-hidden">
+                      <CosmeticAvatarFrame
+                        size="md"
+                        avatarFrame={user.equippedAvatarFrame}
+                        avatarEffect={user.equippedAvatarEffect}
+                        innerClassName="bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400"
+                      >
                         <UserAvatar
                           src={user.avatarUrl}
                           alt={user.displayName}
                           iconClassName="w-5 h-5"
                         />
-                      </div>
+                      </CosmeticAvatarFrame>
                       {!isOfficial && (
                         <PresenceDot
                           isOnline={statusInfo.isOnline}
                           size="sm"
-                          className="absolute -bottom-0.5 -right-0.5"
+                          className="absolute -bottom-0.5 -right-0.5 z-10"
                         />
                       )}
                     </div>
@@ -228,6 +262,10 @@ export const UsersPanel: React.FC<UsersPanelProps> = React.memo(
                             size="xs"
                           />
                         )}
+                        <CosmeticProfileBadge
+                          profileBadge={user.equippedProfileBadge}
+                          size="xs"
+                        />
                       </div>
                       <p className="text-xs text-[#0066FF] dark:text-blue-400 truncate">
                         @{user.username}

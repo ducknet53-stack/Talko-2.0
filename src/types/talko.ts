@@ -93,6 +93,7 @@ export interface ChatMessageItem {
   announcementId?: string | null;
   giftDeliveryId?: string | null;
   rewardShareId?: string | null;
+  festivalEventId?: string | null;
   giftDelivery?: OfficialGiftDeliveryState | null;
   rewardShare?: UserRewardShareState | null;
   timestamp: string;
@@ -118,6 +119,7 @@ export interface MessageRecord {
   announcement_id?: string | null;
   gift_delivery_id?: string | null;
   reward_share_id?: string | null;
+  festival_event_id?: string | null;
   gift_delivery?: OfficialGiftDeliveryState | null;
   reward_share?: UserRewardShareState | null;
   edited_at?: string | null;
@@ -170,6 +172,32 @@ export interface GiftSendResult {
   failures: AnnouncementFailureItem[];
 }
 
+export type WinterCosmeticCode =
+  | 'snowy_frame'
+  | 'snowman_badge'
+  | 'ice_crystal_effect'
+  | 'legendary_winter_profile';
+
+export type WinterCosmeticSlot =
+  | 'avatar_frame'
+  | 'profile_badge'
+  | 'avatar_effect'
+  | 'profile_theme';
+
+export type ChatThemeKey =
+  | 'default'
+  | 'ice_blue'
+  | 'pine_night'
+  | 'aurora_violet'
+  | 'frost_amber';
+
+export interface EquippedWinterCosmetics {
+  avatarFrame: WinterCosmeticCode | null;
+  profileBadge: WinterCosmeticCode | null;
+  avatarEffect: WinterCosmeticCode | null;
+  profileTheme: WinterCosmeticCode | null;
+}
+
 export interface UserDirectoryItem {
   id: string;
   displayName: string;
@@ -180,6 +208,10 @@ export interface UserDirectoryItem {
   isVerified?: boolean;
   isOfficial?: boolean;
   accountType?: AccountType;
+  equippedAvatarFrame?: WinterCosmeticCode | null;
+  equippedProfileBadge?: WinterCosmeticCode | null;
+  equippedAvatarEffect?: WinterCosmeticCode | null;
+  equippedProfileTheme?: WinterCosmeticCode | null;
   createdAt?: string | null;
   lastSeenAt?: string | null;
 }
@@ -194,11 +226,125 @@ export interface ProfileRecord {
   is_verified?: boolean;
   is_official?: boolean;
   account_type?: AccountType;
+  equipped_avatar_frame?: WinterCosmeticCode | null;
+  equipped_profile_badge?: WinterCosmeticCode | null;
+  equipped_avatar_effect?: WinterCosmeticCode | null;
+  equipped_profile_theme?: WinterCosmeticCode | null;
   verified_at?: string | null;
   verified_by?: string | null;
   last_seen_at?: string | null;
   created_at?: string;
   updated_at?: string;
+}
+
+export type WinterFestivalMissionKey =
+  | 'send_dm_message'
+  | 'send_group_message'
+  | 'personalize_chat'
+  | 'profile_personalization'
+  | 'friend_conversation';
+
+export type WinterFestivalEventStatus = 'draft' | 'active' | 'ended';
+
+export interface WinterFestivalUserMission {
+  id: string;
+  missionId: string;
+  missionKey: WinterFestivalMissionKey;
+  title: string;
+  description: string;
+  progressCount: number;
+  targetCount: number;
+  pointsReward: number;
+  isCompleted: boolean;
+  completedAt: string | null;
+  assignedAt: string;
+}
+
+export interface WinterFestivalRewardItem {
+  id: string;
+  cosmeticCode: WinterCosmeticCode;
+  cosmeticSlot: WinterCosmeticSlot;
+  title: string;
+  description: string;
+  pointsRequired: number;
+  sortOrder: number;
+  isClaimed: boolean;
+  claimedAt: string | null;
+  isOwned: boolean;
+}
+
+export interface OwnedWinterCosmetic {
+  cosmeticCode: WinterCosmeticCode;
+  cosmeticSlot: WinterCosmeticSlot;
+  unlockedAt: string;
+}
+
+export interface WinterFestivalPublicEvent {
+  id: string;
+  title: string;
+  description: string;
+  status: 'active' | 'ended';
+  startsAt: string;
+  endsAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+}
+
+export interface WinterFestivalUserState {
+  event: WinterFestivalPublicEvent | null;
+  totalPoints: number;
+  missions: WinterFestivalUserMission[];
+  rewards: WinterFestivalRewardItem[];
+  ownedCosmetics: OwnedWinterCosmetic[];
+}
+
+export interface WinterFestivalAdminMission {
+  id: string;
+  eventId: string;
+  missionKey: WinterFestivalMissionKey;
+  title: string;
+  description: string;
+  points: number;
+  targetCount: number;
+  isActive: boolean;
+  sortOrder: number;
+  assignedCount: number;
+  completedCount: number;
+}
+
+export interface WinterFestivalAdminReward {
+  id: string;
+  eventId: string;
+  cosmeticCode: WinterCosmeticCode;
+  cosmeticSlot: WinterCosmeticSlot;
+  title: string;
+  description: string;
+  pointsRequired: number;
+  sortOrder: number;
+  claimsCount: number;
+}
+
+export interface WinterFestivalAdminEvent {
+  id: string;
+  title: string;
+  description: string;
+  status: WinterFestivalEventStatus;
+  startsAt: string;
+  endsAt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  announcementId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  stats: {
+    participantCount: number;
+    assignedMissionsCount: number;
+    completedMissionsCount: number;
+    totalPointsAwarded: number;
+    totalClaimsCount: number;
+  };
+  missions: WinterFestivalAdminMission[];
+  rewards: WinterFestivalAdminReward[];
 }
 
 export interface ConversationParticipantReceipt {

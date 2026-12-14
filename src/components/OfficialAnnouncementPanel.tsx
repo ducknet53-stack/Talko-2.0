@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Search,
   Send,
+  Snowflake,
   Sparkles,
   Trash2,
   Users,
@@ -42,11 +43,12 @@ import type {
 } from '../types/talko';
 import { FormattedAnnouncementText } from './FormattedAnnouncementText';
 import { OfficialBadge } from './OfficialBadge';
+import { OfficialFestivalManager } from './OfficialFestivalManager';
 import { SnowSurpriseGiftCard } from './SnowSurpriseGiftCard';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
 
-type OfficialPanelMode = 'message' | 'gift';
+type OfficialPanelMode = 'message' | 'gift' | 'festival';
 
 interface OfficialAnnouncementPanelProps {
   currentUserId: string;
@@ -494,6 +496,8 @@ export const OfficialAnnouncementPanel: React.FC<
           <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-[#0066FF] dark:text-blue-400 flex items-center justify-center shrink-0">
             {panelMode === 'gift' ? (
               <Gift className="w-4 h-4" />
+            ) : panelMode === 'festival' ? (
+              <Snowflake className="w-4 h-4" />
             ) : (
               <Megaphone className="w-4 h-4" />
             )}
@@ -503,7 +507,9 @@ export const OfficialAnnouncementPanel: React.FC<
               <h1 className="font-display text-sm sm:text-base font-bold text-gray-900 dark:text-white truncate">
                 {panelMode === 'gift'
                   ? 'Resmî Hediye Gönderme Paneli'
-                  : 'Duyuru Gönderme Paneli'}
+                  : panelMode === 'festival'
+                    ? 'Kar Festivali Yönetimi'
+                    : 'Duyuru Gönderme Paneli'}
               </h1>
               <OfficialBadge isOfficial size="sm" />
             </div>
@@ -533,7 +539,7 @@ export const OfficialAnnouncementPanel: React.FC<
         <div
           role="tablist"
           aria-label="Resmî hesap gönderim modu"
-          className="max-w-5xl mx-auto grid grid-cols-2 gap-2 p-1 rounded-2xl bg-slate-100 dark:bg-gray-800/80 border border-gray-200/80 dark:border-gray-700/80"
+          className="max-w-5xl mx-auto grid grid-cols-3 gap-1.5 sm:gap-2 p-1 rounded-2xl bg-slate-100 dark:bg-gray-800/80 border border-gray-200/80 dark:border-gray-700/80"
         >
           <button
             type="button"
@@ -541,14 +547,14 @@ export const OfficialAnnouncementPanel: React.FC<
             aria-selected={panelMode === 'message'}
             disabled={isAnySending}
             onClick={() => setPanelMode('message')}
-            className={`min-h-[42px] px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 ${
+            className={`min-h-[42px] px-2 sm:px-3 py-2 rounded-xl text-[11px] sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer disabled:opacity-60 ${
               panelMode === 'message'
                 ? 'bg-white dark:bg-gray-900 text-[#0066FF] dark:text-blue-300 shadow-xs'
                 : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
             }`}
           >
             <MessageSquareText className="w-4 h-4 shrink-0" />
-            <span>💬 Mesaj Gönder</span>
+            <span className="truncate">💬 Mesaj Gönder</span>
           </button>
 
           <button
@@ -557,20 +563,45 @@ export const OfficialAnnouncementPanel: React.FC<
             aria-selected={panelMode === 'gift'}
             disabled={isAnySending}
             onClick={() => setPanelMode('gift')}
-            className={`min-h-[42px] px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-60 ${
+            className={`min-h-[42px] px-2 sm:px-3 py-2 rounded-xl text-[11px] sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer disabled:opacity-60 ${
               panelMode === 'gift'
                 ? 'bg-white dark:bg-gray-900 text-[#0066FF] dark:text-sky-300 shadow-xs'
                 : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
             }`}
           >
             <Gift className="w-4 h-4 shrink-0" />
-            <span>🎁 Gift Gönder</span>
+            <span className="truncate">🎁 Gift Gönder</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={panelMode === 'festival'}
+            disabled={isAnySending}
+            onClick={() => setPanelMode('festival')}
+            className={`min-h-[42px] px-2 sm:px-3 py-2 rounded-xl text-[11px] sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer disabled:opacity-60 ${
+              panelMode === 'festival'
+                ? 'bg-white dark:bg-gray-900 text-[#0066FF] dark:text-sky-300 shadow-xs'
+                : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
+            }`}
+          >
+            <Snowflake className="w-4 h-4 shrink-0" />
+            <span className="truncate">❄️ Kar Festivali</span>
           </button>
         </div>
       </div>
 
       {/* Main Content */}
       <div className="flex-1 min-h-0 overflow-y-auto talko-scroll">
+        {panelMode === 'festival' ? (
+          <OfficialFestivalManager
+            ownProfile={ownProfile}
+            totalEligibleRecipients={totalEligibleCount}
+            onFestivalChanged={async () => {
+              await onAnnouncementSent?.();
+            }}
+          />
+        ) : (
         <div className="max-w-5xl mx-auto p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Left Column: Audience + Active Composer */}
           <div className="lg:col-span-7 space-y-5">
@@ -1249,6 +1280,7 @@ export const OfficialAnnouncementPanel: React.FC<
             </section>
           </div>
         </div>
+        )}
       </div>
 
       {/* Confirmation Modal */}
