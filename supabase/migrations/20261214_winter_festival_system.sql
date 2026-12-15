@@ -1021,285 +1021,15 @@ revoke all on function public.record_profile_preference_personalization(text) fr
 grant execute on function public.record_profile_preference_personalization(text) to authenticated;
 
 -- ---------------------------------------------------------------------
--- 7. RESMÎ DUYURU PARÇA GÖNDERİMİNİ FESTİVAL BAĞLANTISIYLA GÜNCELLE
+-- 7. MEVCUT RESMÎ DUYURU FONKSİYONLARI KORUNUR
 -- ---------------------------------------------------------------------
-drop function if exists public.official_send_announcement_chunk(uuid, uuid[]);
-create or replace function public.official_send_announcement_chunk(
-  p_announcement_id uuid,
-  p_recipient_ids uuid[]
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_caller uuid;
-  v_ann public.official_announcements;
-  v_batch_ids uuid[];
-  v_recipient_id uuid;
-  v_recipient_username text;
-  v_recipient_display_name text;
-  v_recipient_email text;
-  v_recipient_official boolean;
-  v_recipient_account_type text;
-  v_direct_key text;
-  v_conv_id uuid;
-  v_msg_id uuid;
-  v_sent_batch integer := 0;
-  v_failed_batch integer := 0;
-  v_failures jsonb := '[]'::jsonb;
-  v_total_sent integer := 0;
-  v_total_failed integer := 0;
-  v_processed_count integer := 0;
-  v_next_status text := 'sending';
-  v_err_msg text;
-begin
-  v_caller := auth.uid();
-  if not public.is_verified_official_caller(v_caller) then
-    raise exception 'Duyuru gönderme yetkisi yalnızca doğrulanmış @talko resmî hesabına aittir.';
-  end if;
-
-  if p_announcement_id is null then
-    raise exception 'Geçersiz duyuru kimliği.';
-  end if;
-
-  select *
-  into v_ann
-  from public.official_announcements a
-  where a.id = p_announcement_id
-    and a.sender_id = v_caller
-  for update;
-
-  if v_ann.id is null then
-    raise exception 'Duyuru kaydı bulunamadı.';
-  end if;
-
-  v_batch_ids := coalesce(p_recipient_ids, array[]::uuid[]);
-  if coalesce(array_length(v_batch_ids, 1), 0) > 100 then
-    raise exception 'Tek seferde en fazla 100 alıcıya gönderim yapılabilir.';
-  end if;
-
-  update public.official_announcements
-  set status = 'sending'
-  where id = v_ann.id
-    and status = 'pending';
-
-  foreach v_recipient_id in array v_batch_ids loop
-    if v_recipient_id is null or v_recipient_id = v_caller then
-      continue;
-    end if;
-
-    if not (v_recipient_id = any(v_ann.recipient_ids)) then
-      continue;
-    end if;
-
-    if exists (
-      select 1
-      from public.official_announcement_deliveries d
-      where d.announcement_id = v_ann.id
-        and d.recipient_id = v_recipient_id
-        and d.status = 'sent'
-    ) then
-      continue;
-    end if;
-
-    v_recipient_username := null;
-    v_recipient_display_name := null;
-    v_recipient_email := null;
-    v_recipient_official := false;
-    v_recipient_account_type := 'standard';
-
-    select
-      p.username,
-      p.display_name,
-      u.email,
-      coalesce(p.is_official, false),
-      coalesce(p.account_type, 'standard')
-    into
-      v_recipient_username,
-      v_recipient_display_name,
-      v_recipient_email,
-      v_recipient_official,
-      v_recipient_account_type
-    from public.profiles p
-    left join auth.users u on u.id = p.id
-    where p.id = v_recipient_id;
-
-    begin
-      if v_recipient_username is null then
-        raise exception 'Alıcı profili bulunamadı.';
-      end if;
-
-      if v_recipient_official
-         or v_recipient_account_type = 'official'
-         or lower(coalesce(v_recipient_email, '')) = 'talko.helpdesk@outlook.com' then
-        raise exception 'Resmî hesap duyuru alıcısı olamaz.';
-      end if;
-
-      if public.is_user_banned(v_recipient_id) then
-        raise exception 'Banlı kullanıcıya duyuru gönderilemez.';
-      end if;
-
-      v_direct_key := least(v_caller::text, v_recipient_id::text)
-        || ':' ||
-        greatest(v_caller::text, v_recipient_id::text);
-
-      insert into public.conversations (is_group, direct_key, created_by)
-      values (false, v_direct_key, v_caller)
-      on conflict (direct_key) do update
-        set updated_at = now()
-      returning id into v_conv_id;
-
-      insert into public.conversation_participants (
-        conversation_id,
-        user_id,
-        last_delivered_at,
-        last_read_at
-      )
-      values
-        (v_conv_id, v_caller, now(), now()),
-        (v_conv_id, v_recipient_id, '1970-01-01T00:00:00Z'::timestamptz, '1970-01-01T00:00:00Z'::timestamptz)
-      on conflict (conversation_id, user_id) do nothing;
-
-      insert into public.messages (
-        conversation_id,
-        sender_id,
-        body,
-        message_type,
-        media_path,
-        media_mime,
-        media_size,
-        is_announcement,
-        announcement_id,
-        festival_event_id
-      )
-      values (
-        v_conv_id,
-        v_caller,
-        v_ann.body,
-        v_ann.message_type,
-        v_ann.media_path,
-        v_ann.media_mime,
-        v_ann.media_size,
-        true,
-        v_ann.id,
-        v_ann.festival_event_id
-      )
-      returning id into v_msg_id;
-
-      insert into public.official_announcement_deliveries (
-        announcement_id,
-        recipient_id,
-        conversation_id,
-        message_id,
-        status,
-        error_message
-      )
-      values (
-        v_ann.id,
-        v_recipient_id,
-        v_conv_id,
-        v_msg_id,
-        'sent',
-        null
-      )
-      on conflict (announcement_id, recipient_id) do update
-        set
-          conversation_id = excluded.conversation_id,
-          message_id = excluded.message_id,
-          status = 'sent',
-          error_message = null;
-
-      v_sent_batch := v_sent_batch + 1;
-    exception when others then
-      v_err_msg := left(coalesce(sqlerrm, 'Teslimat hatası.'), 300);
-
-      insert into public.official_announcement_deliveries (
-        announcement_id,
-        recipient_id,
-        conversation_id,
-        message_id,
-        status,
-        error_message
-      )
-      values (
-        v_ann.id,
-        v_recipient_id,
-        null,
-        null,
-        'failed',
-        v_err_msg
-      )
-      on conflict (announcement_id, recipient_id) do update
-        set
-          status = case
-            when public.official_announcement_deliveries.status = 'sent' then 'sent'
-            else 'failed'
-          end,
-          error_message = case
-            when public.official_announcement_deliveries.status = 'sent' then public.official_announcement_deliveries.error_message
-            else excluded.error_message
-          end;
-
-      v_failed_batch := v_failed_batch + 1;
-      v_failures := v_failures || jsonb_build_array(
-        jsonb_build_object(
-          'recipient_id', v_recipient_id,
-          'username', coalesce(v_recipient_username, ''),
-          'display_name', coalesce(v_recipient_display_name, 'Kullanıcı'),
-          'error', v_err_msg
-        )
-      );
-    end;
-  end loop;
-
-  select
-    count(*) filter (where d.status = 'sent')::integer,
-    count(*) filter (where d.status = 'failed')::integer,
-    count(*)::integer
-  into v_total_sent, v_total_failed, v_processed_count
-  from public.official_announcement_deliveries d
-  where d.announcement_id = v_ann.id;
-
-  if v_processed_count >= v_ann.total_recipients then
-    if v_total_failed = 0 and v_total_sent > 0 then
-      v_next_status := 'completed';
-    elsif v_total_sent > 0 and v_total_failed > 0 then
-      v_next_status := 'partial_failed';
-    else
-      v_next_status := 'failed';
-    end if;
-  else
-    v_next_status := 'sending';
-  end if;
-
-  update public.official_announcements
-  set
-    sent_count = v_total_sent,
-    failed_count = v_total_failed,
-    status = v_next_status,
-    completed_at = case
-      when v_next_status in ('completed', 'partial_failed', 'failed') then now()
-      else completed_at
-    end
-  where id = v_ann.id;
-
-  return jsonb_build_object(
-    'announcement_id', v_ann.id,
-    'sent_in_batch', v_sent_batch,
-    'failed_in_batch', v_failed_batch,
-    'total_sent', v_total_sent,
-    'total_failed', v_total_failed,
-    'total_recipients', v_ann.total_recipients,
-    'status', v_next_status,
-    'failures', v_failures
-  );
-end;
-$$;
-
-revoke all on function public.official_send_announcement_chunk(uuid, uuid[]) from public;
-grant execute on function public.official_send_announcement_chunk(uuid, uuid[]) to authenticated;
+-- Mevcut Talko veritabanındaki official_prepare_announcement,
+-- official_send_announcement_chunk vb. duyuru RPC'leri farklı imza ve
+-- yeni kolon adlarına (selected_recipient_ids, delivery_status,
+-- delivered_at, image_url) sahip olduğundan burada KESİNLİKLE
+-- DROP/REPLACE edilmez; mevcut duyuru sistemi olduğu gibi korunur.
+-- Kar Festivali duyurusu official_launch_winter_festival() içinde
+-- atomik olarak ve canlı şemayla uyumlu biçimde teslim edilir.
 
 -- ---------------------------------------------------------------------
 -- 8. RESMÎ @talko KAR FESTİVALİ YÖNETİM RPC'LERİ
@@ -1887,7 +1617,7 @@ $$;
 revoke all on function public.official_distribute_winter_festival_missions(uuid) from public;
 grant execute on function public.official_distribute_winter_festival_missions(uuid) to authenticated;
 
--- Atomik etkinlik başlatma: durumu active yapar, rastgele 3 görev dağıtır ve @talko duyurusunu aynı veritabanı işleminde (tek transaction) herkese teslim eder
+-- Atomik etkinlik başlatma: durumu active yapar, rastgele 3 görev dağıtır ve @talko duyurusunu canlı şemaya uyumlu biçimde tek transaction içinde teslim eder
 drop function if exists public.official_launch_winter_festival(uuid, text, text);
 create or replace function public.official_launch_winter_festival(
   p_event_id uuid,
@@ -1905,8 +1635,14 @@ declare
   v_key text;
   v_body text;
   v_active_mission_count integer := 0;
-  v_existing_ann public.official_announcements;
-  v_remaining_ids uuid[];
+
+  v_existing_ann_id uuid;
+  v_existing_sender_id uuid;
+  v_existing_event_id uuid;
+  v_existing_total integer := 0;
+  v_existing_sent integer := 0;
+  v_existing_failed integer := 0;
+
   v_recipient_ids uuid[];
   v_ann_id uuid;
   v_user_id uuid;
@@ -1915,6 +1651,40 @@ declare
   v_msg_id uuid;
   v_sent_count integer := 0;
   v_assigned_missions integer := 0;
+
+  -- Canlı veritabanı kolon uyumluluk bayrakları
+  v_ann_has_selected_ids boolean := false;
+  v_ann_has_recipient_ids boolean := false;
+  v_ann_has_delivery_status boolean := false;
+  v_ann_has_status boolean := false;
+  v_ann_has_audience_mode boolean := false;
+  v_ann_has_message_type boolean := false;
+  v_ann_has_image_url boolean := false;
+  v_ann_has_total_recipients boolean := false;
+  v_ann_has_sent_count boolean := false;
+  v_ann_has_failed_count boolean := false;
+  v_ann_has_completed_at boolean := false;
+
+  v_deliv_has_delivery_status boolean := false;
+  v_deliv_has_status boolean := false;
+  v_deliv_has_error_message boolean := false;
+  v_deliv_has_delivered_at boolean := false;
+
+  v_cp_has_delivered_at boolean := false;
+  v_cp_has_last_delivered_at boolean := false;
+  v_cp_has_last_read_at boolean := false;
+  v_cp_has_read_at boolean := false;
+
+  v_ann_cols text[];
+  v_ann_vals text[];
+  v_ann_upd_sets text[];
+  v_deliv_status_col text;
+  v_deliv_cols text[];
+  v_deliv_vals text[];
+  v_deliv_upd_sets text[];
+  v_cp_cols text[];
+  v_cp_caller_vals text[];
+  v_cp_user_vals text[];
 begin
   v_caller := auth.uid();
   if not public.is_verified_official_caller(v_caller) then
@@ -1926,37 +1696,40 @@ begin
     raise exception 'Geçersiz başlatma işlem anahtarı.';
   end if;
 
-  select *
-  into v_existing_ann
+  -- Idempotency kontrolü (hem eski hem yeni official_announcements şemasında ortak alanları okur)
+  select
+    a.id,
+    a.sender_id,
+    a.festival_event_id
+  into
+    v_existing_ann_id,
+    v_existing_sender_id,
+    v_existing_event_id
   from public.official_announcements a
   where a.idempotency_key = v_key;
 
-  if v_existing_ann.id is not null then
-    if v_existing_ann.sender_id <> v_caller then
+  if v_existing_ann_id is not null then
+    if v_existing_sender_id <> v_caller then
       raise exception 'Bu duyuru işlem anahtarı başka bir hesaba ait.';
     end if;
 
-    select coalesce(array_agg(r_id), array[]::uuid[])
-    into v_remaining_ids
-    from unnest(v_existing_ann.recipient_ids) as r_id
-    where not exists (
-      select 1
-      from public.official_announcement_deliveries d
-      where d.announcement_id = v_existing_ann.id
-        and d.recipient_id = r_id
-        and d.status = 'sent'
-    );
+    select count(*)::integer
+    into v_existing_sent
+    from public.official_announcement_deliveries d
+    where d.announcement_id = v_existing_ann_id;
+
+    v_existing_total := v_existing_sent;
 
     return jsonb_build_object(
-      'event_id', coalesce(v_existing_ann.festival_event_id, p_event_id),
-      'announcement_id', v_existing_ann.id,
+      'event_id', coalesce(v_existing_event_id, p_event_id),
+      'announcement_id', v_existing_ann_id,
       'already_existed', true,
-      'already_completed', (v_existing_ann.status = 'completed' or coalesce(array_length(v_remaining_ids, 1), 0) = 0),
-      'status', v_existing_ann.status,
-      'total_recipients', v_existing_ann.total_recipients,
-      'sent_count', v_existing_ann.sent_count,
-      'failed_count', v_existing_ann.failed_count,
-      'recipient_ids', to_jsonb(coalesce(v_remaining_ids, array[]::uuid[]))
+      'already_completed', true,
+      'status', 'completed',
+      'total_recipients', coalesce(v_existing_total, 0),
+      'sent_count', coalesce(v_existing_sent, 0),
+      'failed_count', coalesce(v_existing_failed, 0),
+      'recipient_ids', '[]'::jsonb
     );
   end if;
 
@@ -2002,6 +1775,63 @@ begin
     raise exception 'Resmî duyuru metni 1 ile 4000 karakter arasında olmalıdır.';
   end if;
 
+  -- Canlı veritabanındaki kolon adlarını güvenli şekilde algıla
+  select
+    bool_or(column_name = 'selected_recipient_ids'),
+    bool_or(column_name = 'recipient_ids'),
+    bool_or(column_name = 'delivery_status'),
+    bool_or(column_name = 'status'),
+    bool_or(column_name = 'audience_mode'),
+    bool_or(column_name = 'message_type'),
+    bool_or(column_name = 'image_url'),
+    bool_or(column_name = 'total_recipients'),
+    bool_or(column_name = 'sent_count'),
+    bool_or(column_name = 'failed_count'),
+    bool_or(column_name = 'completed_at')
+  into
+    v_ann_has_selected_ids,
+    v_ann_has_recipient_ids,
+    v_ann_has_delivery_status,
+    v_ann_has_status,
+    v_ann_has_audience_mode,
+    v_ann_has_message_type,
+    v_ann_has_image_url,
+    v_ann_has_total_recipients,
+    v_ann_has_sent_count,
+    v_ann_has_failed_count,
+    v_ann_has_completed_at
+  from information_schema.columns
+  where table_schema = 'public'
+    and table_name = 'official_announcements';
+
+  select
+    bool_or(column_name = 'delivery_status'),
+    bool_or(column_name = 'status'),
+    bool_or(column_name = 'error_message'),
+    bool_or(column_name = 'delivered_at')
+  into
+    v_deliv_has_delivery_status,
+    v_deliv_has_status,
+    v_deliv_has_error_message,
+    v_deliv_has_delivered_at
+  from information_schema.columns
+  where table_schema = 'public'
+    and table_name = 'official_announcement_deliveries';
+
+  select
+    bool_or(column_name = 'delivered_at'),
+    bool_or(column_name = 'last_delivered_at'),
+    bool_or(column_name = 'last_read_at'),
+    bool_or(column_name = 'read_at')
+  into
+    v_cp_has_delivered_at,
+    v_cp_has_last_delivered_at,
+    v_cp_has_last_read_at,
+    v_cp_has_read_at
+  from information_schema.columns
+  where table_schema = 'public'
+    and table_name = 'conversation_participants';
+
   select coalesce(array_agg(p.id order by p.created_at asc, p.id asc), array[]::uuid[])
   into v_recipient_ids
   from public.profiles p
@@ -2023,33 +1853,116 @@ begin
 
   -- 2) Uygun tüm kullanıcılara görev dağıt ve @talko duyurusunu atomik olarak teslim et
   if coalesce(array_length(v_recipient_ids, 1), 0) > 0 then
-    insert into public.official_announcements (
-      sender_id,
-      idempotency_key,
-      audience_mode,
-      body,
-      message_type,
-      recipient_ids,
-      total_recipients,
-      status,
-      festival_event_id
+    v_ann_cols := array['sender_id', 'idempotency_key', 'body', 'festival_event_id'];
+    v_ann_vals := array['$1', '$2', '$3', '$4'];
+
+    if v_ann_has_audience_mode then
+      v_ann_cols := v_ann_cols || 'audience_mode';
+      v_ann_vals := v_ann_vals || quote_literal('all');
+    end if;
+
+    if v_ann_has_message_type then
+      v_ann_cols := v_ann_cols || 'message_type';
+      v_ann_vals := v_ann_vals || quote_literal('text');
+    end if;
+
+    if v_ann_has_image_url then
+      v_ann_cols := v_ann_cols || 'image_url';
+      v_ann_vals := v_ann_vals || 'null::text';
+    end if;
+
+    if v_ann_has_selected_ids then
+      v_ann_cols := v_ann_cols || 'selected_recipient_ids';
+      v_ann_vals := v_ann_vals || '$5';
+    end if;
+
+    if v_ann_has_recipient_ids then
+      v_ann_cols := v_ann_cols || 'recipient_ids';
+      v_ann_vals := v_ann_vals || '$5';
+    end if;
+
+    if v_ann_has_total_recipients then
+      v_ann_cols := v_ann_cols || 'total_recipients';
+      v_ann_vals := v_ann_vals || '$6';
+    end if;
+
+    if v_ann_has_delivery_status then
+      v_ann_cols := v_ann_cols || 'delivery_status';
+      v_ann_vals := v_ann_vals || quote_literal('sending');
+    end if;
+
+    if v_ann_has_status then
+      v_ann_cols := v_ann_cols || 'status';
+      v_ann_vals := v_ann_vals || quote_literal('sending');
+    end if;
+
+    execute format(
+      'insert into public.official_announcements (%s) values (%s) returning id',
+      array_to_string(v_ann_cols, ', '),
+      array_to_string(v_ann_vals, ', ')
     )
-    values (
-      v_caller,
-      v_key,
-      'all',
-      v_body,
-      'text',
-      v_recipient_ids,
-      array_length(v_recipient_ids, 1),
-      'sending',
-      v_event.id
-    )
-    returning id into v_ann_id;
+    into v_ann_id
+    using v_caller, v_key, v_body, v_event.id, v_recipient_ids, array_length(v_recipient_ids, 1);
 
     update public.winter_festival_events
     set announcement_id = v_ann_id
     where id = v_event.id;
+
+    -- conversation_participants için kolon uyarlaması (delivered_at / last_delivered_at)
+    v_cp_cols := array['conversation_id', 'user_id'];
+    v_cp_caller_vals := array['$1', '$2'];
+    v_cp_user_vals := array['$1', '$3'];
+
+    if v_cp_has_delivered_at then
+      v_cp_cols := v_cp_cols || 'delivered_at';
+      v_cp_caller_vals := v_cp_caller_vals || 'now()';
+      v_cp_user_vals := v_cp_user_vals || quote_literal('1970-01-01T00:00:00Z') || '::timestamptz';
+    end if;
+
+    if v_cp_has_last_delivered_at then
+      v_cp_cols := v_cp_cols || 'last_delivered_at';
+      v_cp_caller_vals := v_cp_caller_vals || 'now()';
+      v_cp_user_vals := v_cp_user_vals || quote_literal('1970-01-01T00:00:00Z') || '::timestamptz';
+    end if;
+
+    if v_cp_has_last_read_at then
+      v_cp_cols := v_cp_cols || 'last_read_at';
+      v_cp_caller_vals := v_cp_caller_vals || 'now()';
+      v_cp_user_vals := v_cp_user_vals || quote_literal('1970-01-01T00:00:00Z') || '::timestamptz';
+    elsif v_cp_has_read_at then
+      v_cp_cols := v_cp_cols || 'read_at';
+      v_cp_caller_vals := v_cp_caller_vals || 'now()';
+      v_cp_user_vals := v_cp_user_vals || quote_literal('1970-01-01T00:00:00Z') || '::timestamptz';
+    end if;
+
+    -- official_announcement_deliveries için durum ve teslimat zamanı kolon uyarlaması
+    if v_deliv_has_delivery_status then
+      v_deliv_status_col := 'delivery_status';
+    elsif v_deliv_has_status then
+      v_deliv_status_col := 'status';
+    else
+      v_deliv_status_col := 'delivery_status';
+    end if;
+
+    v_deliv_cols := array['announcement_id', 'recipient_id', 'conversation_id', 'message_id', quote_ident(v_deliv_status_col)];
+    v_deliv_vals := array['$1', '$2', '$3', '$4', quote_literal('sent')];
+    v_deliv_upd_sets := array[
+      'conversation_id = excluded.conversation_id',
+      'message_id = excluded.message_id',
+      format('%I = ''sent''', v_deliv_status_col)
+    ];
+
+    if v_deliv_has_error_message then
+      v_deliv_cols := v_deliv_cols || 'error_message';
+      v_deliv_vals := v_deliv_vals || 'null';
+      v_deliv_upd_sets := v_deliv_upd_sets || 'error_message = null';
+    end if;
+
+    if v_deliv_has_delivered_at then
+      v_deliv_cols := v_deliv_cols || 'delivered_at';
+      v_deliv_vals := v_deliv_vals || 'now()';
+      v_deliv_upd_sets := v_deliv_upd_sets || 'delivered_at = now()';
+    end if;
 
     foreach v_user_id in array v_recipient_ids loop
       v_assigned_missions := v_assigned_missions + public.internal_assign_winter_festival_missions(v_event.id, v_user_id);
@@ -2064,16 +1977,13 @@ begin
         set updated_at = now()
       returning id into v_conv_id;
 
-      insert into public.conversation_participants (
-        conversation_id,
-        user_id,
-        last_delivered_at,
-        last_read_at
+      execute format(
+        'insert into public.conversation_participants (%s) values (%s), (%s) on conflict (conversation_id, user_id) do nothing',
+        array_to_string(v_cp_cols, ', '),
+        array_to_string(v_cp_caller_vals, ', '),
+        array_to_string(v_cp_user_vals, ', ')
       )
-      values
-        (v_conv_id, v_caller, now(), now()),
-        (v_conv_id, v_user_id, '1970-01-01T00:00:00Z'::timestamptz, '1970-01-01T00:00:00Z'::timestamptz)
-      on conflict (conversation_id, user_id) do nothing;
+      using v_conv_id, v_caller, v_user_id;
 
       insert into public.messages (
         conversation_id,
@@ -2095,39 +2005,44 @@ begin
       )
       returning id into v_msg_id;
 
-      insert into public.official_announcement_deliveries (
-        announcement_id,
-        recipient_id,
-        conversation_id,
-        message_id,
-        status,
-        error_message
+      execute format(
+        'insert into public.official_announcement_deliveries (%s)
+         values (%s)
+         on conflict (announcement_id, recipient_id) do update
+           set %s',
+        array_to_string(v_deliv_cols, ', '),
+        array_to_string(v_deliv_vals, ', '),
+        array_to_string(v_deliv_upd_sets, ', ')
       )
-      values (
-        v_ann_id,
-        v_user_id,
-        v_conv_id,
-        v_msg_id,
-        'sent',
-        null
-      )
-      on conflict (announcement_id, recipient_id) do update
-        set
-          conversation_id = excluded.conversation_id,
-          message_id = excluded.message_id,
-          status = 'sent',
-          error_message = null;
+      using v_ann_id, v_user_id, v_conv_id, v_msg_id;
 
       v_sent_count := v_sent_count + 1;
     end loop;
 
-    update public.official_announcements
-    set
-      sent_count = v_sent_count,
-      failed_count = 0,
-      status = 'completed',
-      completed_at = now()
-    where id = v_ann_id;
+    v_ann_upd_sets := array[]::text[];
+    if v_ann_has_sent_count then
+      v_ann_upd_sets := v_ann_upd_sets || 'sent_count = $1';
+    end if;
+    if v_ann_has_failed_count then
+      v_ann_upd_sets := v_ann_upd_sets || 'failed_count = 0';
+    end if;
+    if v_ann_has_delivery_status then
+      v_ann_upd_sets := v_ann_upd_sets || 'delivery_status = ''completed''';
+    end if;
+    if v_ann_has_status then
+      v_ann_upd_sets := v_ann_upd_sets || 'status = ''completed''';
+    end if;
+    if v_ann_has_completed_at then
+      v_ann_upd_sets := v_ann_upd_sets || 'completed_at = now()';
+    end if;
+
+    if coalesce(array_length(v_ann_upd_sets, 1), 0) > 0 then
+      execute format(
+        'update public.official_announcements set %s where id = $2',
+        array_to_string(v_ann_upd_sets, ', ')
+      )
+      using v_sent_count, v_ann_id;
+    end if;
   end if;
 
   return jsonb_build_object(
