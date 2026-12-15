@@ -4,6 +4,7 @@ import {
   Calendar,
   CheckCircle2,
   Edit3,
+  Eye,
   Gift,
   Loader2,
   Megaphone,
@@ -42,9 +43,14 @@ import type {
 import { FormattedAnnouncementText } from './FormattedAnnouncementText';
 import { OfficialBadge } from './OfficialBadge';
 import { UserAvatar } from './UserAvatar';
+import {
+  WinterRewardPreviewModal,
+  type WinterRewardPreviewItem,
+} from './WinterRewardPreviewModal';
 
 interface OfficialFestivalManagerProps {
   ownProfile: ProfileRecord | null;
+  verifiedBadgeUrl?: string | null;
   totalEligibleRecipients: number;
   onFestivalChanged?: () => Promise<void> | void;
 }
@@ -85,7 +91,12 @@ const MISSION_KEYS_LIST: WinterFestivalMissionKey[] = [
 
 export const OfficialFestivalManager: React.FC<
   OfficialFestivalManagerProps
-> = ({ ownProfile, totalEligibleRecipients, onFestivalChanged }) => {
+> = ({
+  ownProfile,
+  verifiedBadgeUrl = null,
+  totalEligibleRecipients,
+  onFestivalChanged,
+}) => {
   const [events, setEvents] = useState<WinterFestivalAdminEvent[]>([]);
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [creatingNewDraft, setCreatingNewDraft] = useState(false);
@@ -121,12 +132,14 @@ export const OfficialFestivalManager: React.FC<
     null
   );
 
-  // Reward editor state
+  // Reward editor & preview state
   const [editingRewardId, setEditingRewardId] = useState<string | null>(null);
   const [rewardTitle, setRewardTitle] = useState('');
   const [rewardDesc, setRewardDesc] = useState('');
   const [rewardPointsReq, setRewardPointsReq] = useState(50);
   const [savingReward, setSavingReward] = useState(false);
+  const [previewReward, setPreviewReward] =
+    useState<WinterRewardPreviewItem | null>(null);
 
   // Distribution / Launch / End states
   const [distributing, setDistributing] = useState(false);
@@ -1103,12 +1116,35 @@ export const OfficialFestivalManager: React.FC<
                   >
                     <div className="flex items-center gap-2.5">
                       {catalog && (
-                        <img
-                          src={catalog.imageUrl}
-                          alt={reward.title}
-                          referrerPolicy="no-referrer"
-                          className="w-10 h-10 rounded-lg object-cover shrink-0 border border-gray-200 dark:border-gray-700"
-                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewReward({
+                              cosmeticCode: reward.cosmeticCode,
+                              cosmeticSlot: reward.cosmeticSlot,
+                              title: reward.title,
+                              description: reward.description,
+                              pointsRequired: reward.pointsRequired,
+                            })
+                          }
+                          aria-label={`${reward.title} ödülünü önizle`}
+                          title="Talko profilinde önizle"
+                          className="group relative w-10 h-10 rounded-lg overflow-hidden shrink-0 border border-gray-200 dark:border-gray-700 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0066FF]"
+                        >
+                          <img
+                            src={catalog.imageUrl}
+                            alt={reward.title}
+                            referrerPolicy="no-referrer"
+                            draggable={false}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-150"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </span>
+                        </button>
                       )}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center justify-between gap-2">
@@ -1123,6 +1159,23 @@ export const OfficialFestivalManager: React.FC<
                           {catalog?.slotLabel} • Talep eden: {reward.claimsCount}
                         </p>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewReward({
+                            cosmeticCode: reward.cosmeticCode,
+                            cosmeticSlot: reward.cosmeticSlot,
+                            title: reward.title,
+                            description: reward.description,
+                            pointsRequired: reward.pointsRequired,
+                          })
+                        }
+                        aria-label={`${reward.title} ödülünü önizle`}
+                        title="Talko profilinde önizle"
+                        className="min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center text-gray-500 hover:text-[#0066FF] hover:bg-blue-50 dark:text-gray-400 dark:hover:text-sky-400 dark:hover:bg-gray-800 cursor-pointer shrink-0 transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -1352,6 +1405,24 @@ export const OfficialFestivalManager: React.FC<
           </div>
         </div>
       )}
+      <WinterRewardPreviewModal
+        open={Boolean(previewReward)}
+        reward={previewReward}
+        allRewards={
+          selectedEvent?.rewards.map((r) => ({
+            cosmeticCode: r.cosmeticCode,
+            cosmeticSlot: r.cosmeticSlot,
+            title: r.title,
+            description: r.description,
+            pointsRequired: r.pointsRequired,
+          })) ?? []
+        }
+        profile={ownProfile}
+        verifiedBadgeUrl={verifiedBadgeUrl}
+        isDraftPreview={selectedEvent?.status === 'draft'}
+        onSelectReward={setPreviewReward}
+        onClose={() => setPreviewReward(null)}
+      />
     </div>
   );
 };

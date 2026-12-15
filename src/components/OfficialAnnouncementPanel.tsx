@@ -596,6 +596,7 @@ export const OfficialAnnouncementPanel: React.FC<
         {panelMode === 'festival' ? (
           <OfficialFestivalManager
             ownProfile={ownProfile}
+            verifiedBadgeUrl={verifiedBadgeUrl}
             totalEligibleRecipients={totalEligibleCount}
             onFestivalChanged={async () => {
               await onAnnouncementSent?.();

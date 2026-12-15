@@ -3367,6 +3367,8 @@ export default function App() {
         open={winterFestivalOpen}
         targetEventId={winterFestivalTargetEventId}
         initialState={winterFestivalState}
+        ownProfile={ownProfile}
+        verifiedBadgeUrl={verifiedBadgeUrl}
         onClose={() => setWinterFestivalOpen(false)}
         onStateUpdated={(next) => setWinterFestivalState(next)}
         onOpenInventory={() => setOwnProfileOpen(true)}

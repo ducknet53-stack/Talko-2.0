@@ -3,6 +3,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  Eye,
   Gift,
   Lock,
   RefreshCw,
@@ -18,12 +19,18 @@ import {
   MISSION_KEY_META,
   WINTER_FESTIVAL_HERO_IMAGE_URL,
 } from '../lib/winterFestival';
-import type { WinterFestivalUserState } from '../types/talko';
+import type { ProfileRecord, WinterFestivalUserState } from '../types/talko';
+import {
+  WinterRewardPreviewModal,
+  type WinterRewardPreviewItem,
+} from './WinterRewardPreviewModal';
 
 interface WinterFestivalModalProps {
   open: boolean;
   targetEventId?: string | null;
   initialState?: WinterFestivalUserState | null;
+  ownProfile?: ProfileRecord | null;
+  verifiedBadgeUrl?: string | null;
   onClose: () => void;
   onStateUpdated?: (next: WinterFestivalUserState) => void;
   onOpenInventory?: () => void;
@@ -64,6 +71,8 @@ export const WinterFestivalModal: React.FC<WinterFestivalModalProps> = ({
   open,
   targetEventId = null,
   initialState = null,
+  ownProfile = null,
+  verifiedBadgeUrl = null,
   onClose,
   onStateUpdated,
   onOpenInventory,
@@ -87,6 +96,8 @@ export const WinterFestivalModal: React.FC<WinterFestivalModalProps> = ({
   const [failedRewardImages, setFailedRewardImages] = useState<
     Record<string, boolean>
   >({});
+  const [previewReward, setPreviewReward] =
+    useState<WinterRewardPreviewItem | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadFestivalState = useCallback(
@@ -110,7 +121,10 @@ export const WinterFestivalModal: React.FC<WinterFestivalModalProps> = ({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPreviewReward(null);
+      return;
+    }
     setClaimNotice(null);
     setError(null);
     if (initialState && (!targetEventId || initialState.event?.id === targetEventId)) {
@@ -132,12 +146,13 @@ export const WinterFestivalModal: React.FC<WinterFestivalModalProps> = ({
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (previewReward) return;
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, previewReward]);
 
   if (!open) return null;
 
@@ -494,7 +509,21 @@ export const WinterFestivalModal: React.FC<WinterFestivalModalProps> = ({
                                 : 'border-gray-200/80 dark:border-gray-800 bg-white dark:bg-gray-900'
                           }`}
                         >
-                          <div className="w-14 h-14 rounded-xl overflow-hidden bg-slate-900/20 shrink-0 ring-1 ring-gray-200 dark:ring-gray-700">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewReward({
+                                cosmeticCode: reward.cosmeticCode,
+                                cosmeticSlot: reward.cosmeticSlot,
+                                title: reward.title,
+                                description: reward.description,
+                                pointsRequired: reward.pointsRequired,
+                              })
+                            }
+                            aria-label={`${reward.title} ödülünü Talko profilinde önizle`}
+                            title="Talko profilinde önizle"
+                            className="group relative w-14 h-14 rounded-xl overflow-hidden bg-slate-900/20 shrink-0 ring-1 ring-gray-200 dark:ring-gray-700 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0066FF]"
+                          >
                             {catalog && !imgFailed ? (
                               <img
                                 src={catalog.imageUrl}
@@ -507,14 +536,20 @@ export const WinterFestivalModal: React.FC<WinterFestivalModalProps> = ({
                                     [reward.cosmeticCode]: true,
                                   }))
                                 }
-                                className="w-full h-full object-cover"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-150"
                               />
                             ) : (
                               <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-sky-500 to-indigo-600 text-white">
                                 <Gift className="w-5 h-5" />
                               </div>
                             )}
-                          </div>
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </span>
+                          </button>
 
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -537,7 +572,25 @@ export const WinterFestivalModal: React.FC<WinterFestivalModalProps> = ({
                             </p>
                           </div>
 
-                          <div className="shrink-0">
+                          <div className="shrink-0 flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPreviewReward({
+                                  cosmeticCode: reward.cosmeticCode,
+                                  cosmeticSlot: reward.cosmeticSlot,
+                                  title: reward.title,
+                                  description: reward.description,
+                                  pointsRequired: reward.pointsRequired,
+                                })
+                              }
+                              aria-label={`${reward.title} ödülünü Talko profilinde önizle`}
+                              title="Talko profilinde önizle"
+                              className="min-w-[36px] min-h-[36px] rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 hover:bg-blue-50 dark:hover:bg-sky-950/50 text-gray-500 hover:text-[#0066FF] dark:text-gray-300 dark:hover:text-sky-300 flex items-center justify-center transition-colors cursor-pointer"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+
                             {reward.isClaimed || reward.isOwned ? (
                               <span className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5">
                                 <CheckCircle2 className="w-3.5 h-3.5" />
@@ -572,6 +625,25 @@ export const WinterFestivalModal: React.FC<WinterFestivalModalProps> = ({
           )}
         </div>
       </div>
+
+      {event && (
+        <WinterRewardPreviewModal
+          open={Boolean(previewReward)}
+          reward={previewReward}
+          allRewards={state.rewards.map((r) => ({
+            cosmeticCode: r.cosmeticCode,
+            cosmeticSlot: r.cosmeticSlot,
+            title: r.title,
+            description: r.description,
+            pointsRequired: r.pointsRequired,
+          }))}
+          profile={ownProfile}
+          verifiedBadgeUrl={verifiedBadgeUrl}
+          isDraftPreview={false}
+          onSelectReward={setPreviewReward}
+          onClose={() => setPreviewReward(null)}
+        />
+      )}
     </div>
   );
 };

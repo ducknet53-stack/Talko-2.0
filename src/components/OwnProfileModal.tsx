@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Camera,
   CheckCircle2,
+  Eye,
   Gift,
   Loader2,
   LogOut,
@@ -59,6 +60,10 @@ import {
   CosmeticProfileBadge,
   CosmeticProfileCover,
 } from './WinterCosmeticDecor';
+import {
+  WinterRewardPreviewModal,
+  type WinterRewardPreviewItem,
+} from './WinterRewardPreviewModal';
 
 interface OwnProfileModalProps {
   open: boolean;
@@ -157,6 +162,8 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
   const [failedRewardImages, setFailedRewardImages] = useState<
     Record<string, boolean>
   >({});
+  const [previewCosmetic, setPreviewCosmetic] =
+    useState<WinterRewardPreviewItem | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const modalBodyScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -180,7 +187,10 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPreviewCosmetic(null);
+      return;
+    }
     setDisplayName(profile?.display_name ?? '');
     setUsername(profile?.username ?? '');
     setAbout(profile?.about ?? '');
@@ -205,12 +215,13 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (previewCosmetic) return;
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  }, [open, onClose, previewCosmetic]);
 
   const eligibleFriends = useMemo(() => {
     const q = friendSearch.trim().toLowerCase();
@@ -902,13 +913,34 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                               : 'border-gray-200/80 dark:border-gray-800 bg-gray-50/70 dark:bg-gray-800/40'
                           }`}
                         >
-                          <img
-                            src={catalog.imageUrl}
-                            alt={catalog.name}
-                            referrerPolicy="no-referrer"
-                            draggable={false}
-                            className="w-11 h-11 rounded-xl object-cover shrink-0 ring-1 ring-gray-200 dark:ring-gray-700"
-                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewCosmetic({
+                                cosmeticCode: cosmetic.cosmeticCode,
+                                cosmeticSlot: cosmetic.cosmeticSlot,
+                                title: catalog.name,
+                                description: catalog.description,
+                              })
+                            }
+                            aria-label={`${catalog.name} kozmetiğini profilde önizle`}
+                            title="Talko profilinde önizle"
+                            className="group relative w-11 h-11 rounded-xl overflow-hidden shrink-0 ring-1 ring-gray-200 dark:ring-gray-700 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#0066FF]"
+                          >
+                            <img
+                              src={catalog.imageUrl}
+                              alt={catalog.name}
+                              referrerPolicy="no-referrer"
+                              draggable={false}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-150"
+                            />
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </span>
+                          </button>
                           <div className="min-w-0 flex-1">
                             <p className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white truncate">
                               {catalog.name}
@@ -917,6 +949,22 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                               {catalog.slotLabel}
                             </p>
                           </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewCosmetic({
+                                cosmeticCode: cosmetic.cosmeticCode,
+                                cosmeticSlot: cosmetic.cosmeticSlot,
+                                title: catalog.name,
+                                description: catalog.description,
+                              })
+                            }
+                            aria-label={`${catalog.name} kozmetiğini profilde önizle`}
+                            title="Talko profilinde önizle"
+                            className="min-w-[36px] min-h-[36px] rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 hover:bg-blue-50 dark:hover:bg-sky-950/50 text-gray-500 hover:text-[#0066FF] dark:text-gray-300 dark:hover:text-sky-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                          >
+                            <Eye className="w-4 h-4" />
+                          </button>
                           <button
                             type="button"
                             disabled={Boolean(equippingCode)}
@@ -1318,6 +1366,28 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
           </div>
         </div>
       </div>
+
+      <WinterRewardPreviewModal
+        open={Boolean(previewCosmetic)}
+        reward={previewCosmetic}
+        allRewards={ownedCosmetics
+          .map((c) => {
+            const cat = getCosmeticCatalogEntry(c.cosmeticCode);
+            if (!cat) return null;
+            return {
+              cosmeticCode: c.cosmeticCode,
+              cosmeticSlot: c.cosmeticSlot,
+              title: cat.name,
+              description: cat.description,
+            };
+          })
+          .filter((x): x is WinterRewardPreviewItem => Boolean(x))}
+        profile={profile}
+        verifiedBadgeUrl={verifiedBadgeUrl}
+        isDraftPreview={false}
+        onSelectReward={setPreviewCosmetic}
+        onClose={() => setPreviewCosmetic(null)}
+      />
     </div>
   );
 };
