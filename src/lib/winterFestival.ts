@@ -139,6 +139,18 @@ export interface ChatThemeOption {
   label: string;
   swatchClass: string;
   viewportClass: string;
+  outgoingBubbleClass: string;
+  outgoingDeletedClass: string;
+  outgoingMetaClass: string;
+  outgoingTickClass: string;
+  outgoingReadTickClass: string;
+  outgoingReadPillClass: string;
+  outgoingLinkClass: string;
+  incomingBubbleClass: string;
+  incomingMetaClass: string;
+  incomingLinkClass: string;
+  accentTextClass: string;
+  typingDotClass: string;
 }
 
 export const CHAT_THEME_OPTIONS: ChatThemeOption[] = [
@@ -147,6 +159,24 @@ export const CHAT_THEME_OPTIONS: ChatThemeOption[] = [
     label: 'Varsayılan',
     swatchClass: 'bg-slate-200 dark:bg-slate-700',
     viewportClass: 'bg-[#EFF4FB] dark:bg-[#0B1322]',
+    outgoingBubbleClass:
+      'bg-gradient-to-br from-[#0066FF] via-[#1B5FFF] to-[#4F46E5] dark:from-[#1D6FE8] dark:via-[#2563EB] dark:to-[#4F46E5] text-white shadow-[0_2px_10px_rgba(0,102,255,0.18)] dark:shadow-[0_2px_12px_rgba(37,99,235,0.24)]',
+    outgoingDeletedClass:
+      'bg-blue-500/75 dark:bg-blue-900/55 text-blue-50/95 border border-blue-400/40 dark:border-blue-700/60 shadow-xs',
+    outgoingMetaClass: 'text-blue-100/90',
+    outgoingTickClass: 'text-blue-100/80',
+    outgoingReadTickClass: 'text-[#7CE8FF]',
+    outgoingReadPillClass:
+      'bg-white/18 hover:bg-white/28 text-[#7CE8FF]',
+    outgoingLinkClass:
+      '[&_a]:underline [&_a]:underline-offset-2 [&_a]:decoration-white/75 [&_a]:text-white',
+    incomingBubbleClass:
+      'bg-white dark:bg-[#162236] text-gray-900 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700/75 shadow-[0_1px_4px_rgba(15,23,42,0.06)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.28)]',
+    incomingMetaClass: 'text-slate-500 dark:text-slate-400',
+    incomingLinkClass:
+      '[&_a]:underline [&_a]:underline-offset-2 [&_a]:decoration-[#0066FF]/60 dark:[&_a]:decoration-sky-300/60 [&_a]:text-[#0066FF] dark:[&_a]:text-sky-300',
+    accentTextClass: 'text-[#0066FF] dark:text-blue-400',
+    typingDotClass: 'bg-[#0066FF] dark:bg-blue-400',
   },
   {
     key: 'ice_blue',
@@ -154,6 +184,24 @@ export const CHAT_THEME_OPTIONS: ChatThemeOption[] = [
     swatchClass: 'bg-gradient-to-br from-sky-400 to-blue-600',
     viewportClass:
       'bg-gradient-to-b from-[#EAF6FF] via-[#E3F1FD] to-[#EEF5FD] dark:from-[#081629] dark:via-[#0B1C33] dark:to-[#0A1526]',
+    outgoingBubbleClass:
+      'bg-gradient-to-br from-[#0284C7] via-[#0369A1] to-[#1D4ED8] dark:from-[#0EA5E9] dark:via-[#0284C7] dark:to-[#1D4ED8] text-white shadow-[0_2px_10px_rgba(2,132,199,0.22)] dark:shadow-[0_2px_12px_rgba(14,165,233,0.26)]',
+    outgoingDeletedClass:
+      'bg-sky-600/75 dark:bg-sky-900/55 text-sky-50/95 border border-sky-300/45 dark:border-sky-700/60 shadow-xs',
+    outgoingMetaClass: 'text-sky-100/90',
+    outgoingTickClass: 'text-sky-100/80',
+    outgoingReadTickClass: 'text-[#BDF4FF]',
+    outgoingReadPillClass:
+      'bg-white/20 hover:bg-white/30 text-[#BDF4FF]',
+    outgoingLinkClass:
+      '[&_a]:underline [&_a]:underline-offset-2 [&_a]:decoration-white/75 [&_a]:text-white',
+    incomingBubbleClass:
+      'bg-[#F0F9FF] dark:bg-[#0D253D] text-[#0C2D48] dark:text-[#E0F2FE] border border-sky-200/90 dark:border-sky-800/75 shadow-[0_1px_4px_rgba(2,132,199,0.08)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.3)]',
+    incomingMetaClass: 'text-sky-800/75 dark:text-sky-300/80',
+    incomingLinkClass:
+      '[&_a]:underline [&_a]:underline-offset-2 [&_a]:decoration-sky-600/60 dark:[&_a]:decoration-sky-300/60 [&_a]:text-[#0369A1] dark:[&_a]:text-sky-300',
+    accentTextClass: 'text-[#0369A1] dark:text-sky-300',
+    typingDotClass: 'bg-[#0284C7] dark:bg-sky-400',
   },
   {
     key: 'pine_night',
@@ -161,6 +209,24 @@ export const CHAT_THEME_OPTIONS: ChatThemeOption[] = [
     swatchClass: 'bg-gradient-to-br from-emerald-500 to-teal-700',
     viewportClass:
       'bg-gradient-to-b from-[#EAF7F4] via-[#E6F4F1] to-[#EFF7F5] dark:from-[#071A1A] dark:via-[#0A2022] dark:to-[#08151A]',
+    outgoingBubbleClass:
+      'bg-gradient-to-br from-[#047857] via-[#0F766E] to-[#115E59] dark:from-[#059669] dark:via-[#0D9488] dark:to-[#0F766E] text-white shadow-[0_2px_10px_rgba(15,118,110,0.24)] dark:shadow-[0_2px_12px_rgba(13,148,136,0.26)]',
+    outgoingDeletedClass:
+      'bg-teal-700/75 dark:bg-teal-900/55 text-emerald-50/95 border border-emerald-300/40 dark:border-teal-700/60 shadow-xs',
+    outgoingMetaClass: 'text-emerald-100/90',
+    outgoingTickClass: 'text-emerald-100/80',
+    outgoingReadTickClass: 'text-[#99F6E4]',
+    outgoingReadPillClass:
+      'bg-white/20 hover:bg-white/30 text-[#99F6E4]',
+    outgoingLinkClass:
+      '[&_a]:underline [&_a]:underline-offset-2 [&_a]:decoration-white/75 [&_a]:text-white',
+    incomingBubbleClass:
+      'bg-[#F0FBF8] dark:bg-[#0E2B2A] text-[#0B2E2B] dark:text-[#D1FAE5] border border-emerald-200/90 dark:border-emerald-800/75 shadow-[0_1px_4px_rgba(15,118,110,0.08)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.3)]',
+    incomingMetaClass: 'text-emerald-800/75 dark:text-emerald-300/80',
+    incomingLinkClass:
+      '[&_a]:underline [&_a]:underline-offset-2 [&_a]:decoration-teal-700/60 dark:[&_a]:decoration-emerald-300/60 [&_a]:text-[#0F766E] dark:[&_a]:text-emerald-300',
+    accentTextClass: 'text-[#0F766E] dark:text-emerald-300',
+    typingDotClass: 'bg-[#059669] dark:bg-emerald-400',
   },
   {
     key: 'aurora_violet',
@@ -168,6 +234,24 @@ export const CHAT_THEME_OPTIONS: ChatThemeOption[] = [
     swatchClass: 'bg-gradient-to-br from-indigo-500 to-violet-600',
     viewportClass:
       'bg-gradient-to-b from-[#EEF0FF] via-[#ECEEFF] to-[#F2F1FF] dark:from-[#10122A] dark:via-[#131634] dark:to-[#0D1024]',
+    outgoingBubbleClass:
+      'bg-gradient-to-br from-[#5B21B6] via-[#6D28D9] to-[#4338CA] dark:from-[#6D28D9] dark:via-[#7C3AED] dark:to-[#4F46E5] text-white shadow-[0_2px_10px_rgba(109,40,217,0.24)] dark:shadow-[0_2px_12px_rgba(124,58,237,0.28)]',
+    outgoingDeletedClass:
+      'bg-violet-700/75 dark:bg-violet-900/55 text-violet-50/95 border border-violet-300/40 dark:border-violet-700/60 shadow-xs',
+    outgoingMetaClass: 'text-violet-100/90',
+    outgoingTickClass: 'text-violet-100/80',
+    outgoingReadTickClass: 'text-[#A5F3FC]',
+    outgoingReadPillClass:
+      'bg-white/20 hover:bg-white/30 text-[#A5F3FC]',
+    outgoingLinkClass:
+      '[&_a]:underline [&_a]:underline-offset-2 [&_a]:decoration-white/75 [&_a]:text-white',
+    incomingBubbleClass:
+      'bg-[#F5F3FF] dark:bg-[#1E1A3D] text-[#1E1B4B] dark:text-[#EDE9FE] border border-violet-200/90 dark:border-violet-800/75 shadow-[0_1px_4px_rgba(91,33,182,0.08)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.3)]',
+    incomingMetaClass: 'text-violet-800/75 dark:text-violet-300/80',
+    incomingLinkClass:
+      '[&_a]:underline [&_a]:underline-offset-2 [&_a]:decoration-violet-600/60 dark:[&_a]:decoration-violet-300/60 [&_a]:text-[#5B21B6] dark:[&_a]:text-violet-300',
+    accentTextClass: 'text-[#6D28D9] dark:text-violet-300',
+    typingDotClass: 'bg-[#7C3AED] dark:bg-violet-400',
   },
   {
     key: 'frost_amber',
@@ -175,6 +259,24 @@ export const CHAT_THEME_OPTIONS: ChatThemeOption[] = [
     swatchClass: 'bg-gradient-to-br from-amber-400 to-orange-500',
     viewportClass:
       'bg-gradient-to-b from-[#FDF5EB] via-[#FAF1E6] to-[#F7EFE6] dark:from-[#1B1510] dark:via-[#1F1711] dark:to-[#15110E]',
+    outgoingBubbleClass:
+      'bg-gradient-to-br from-[#B45309] via-[#C2410C] to-[#9A3412] dark:from-[#D97706] dark:via-[#C2410C] dark:to-[#9A3412] text-white shadow-[0_2px_10px_rgba(180,83,9,0.24)] dark:shadow-[0_2px_12px_rgba(217,119,6,0.28)]',
+    outgoingDeletedClass:
+      'bg-amber-700/75 dark:bg-amber-900/55 text-amber-50/95 border border-amber-300/40 dark:border-amber-700/60 shadow-xs',
+    outgoingMetaClass: 'text-amber-50/90',
+    outgoingTickClass: 'text-amber-100/80',
+    outgoingReadTickClass: 'text-[#FEF08A]',
+    outgoingReadPillClass:
+      'bg-white/20 hover:bg-white/30 text-[#FEF08A]',
+    outgoingLinkClass:
+      '[&_a]:underline [&_a]:underline-offset-2 [&_a]:decoration-white/75 [&_a]:text-white',
+    incomingBubbleClass:
+      'bg-[#FFF8EE] dark:bg-[#2B2017] text-[#3B210B] dark:text-[#FEF3C7] border border-amber-200/90 dark:border-amber-800/70 shadow-[0_1px_4px_rgba(180,83,9,0.08)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.3)]',
+    incomingMetaClass: 'text-amber-900/75 dark:text-amber-300/80',
+    incomingLinkClass:
+      '[&_a]:underline [&_a]:underline-offset-2 [&_a]:decoration-amber-700/60 dark:[&_a]:decoration-amber-300/60 [&_a]:text-[#B45309] dark:[&_a]:text-amber-300',
+    accentTextClass: 'text-[#B45309] dark:text-amber-300',
+    typingDotClass: 'bg-[#D97706] dark:bg-amber-400',
   },
 ];
 

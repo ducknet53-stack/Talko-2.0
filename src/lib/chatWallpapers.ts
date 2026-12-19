@@ -70,7 +70,7 @@ function mapWallpaperError(
   fallback: string
 ): string {
   if (isWallpaperSchemaMissing(error)) {
-    return 'Sohbet arka planı veritabanı güncellemesi henüz uygulanmamış. Lütfen supabase/migrations/20261219_chat_wallpaper_support.sql dosyasını Supabase SQL Editor üzerinden çalıştırın.';
+    return 'Sohbet arka planı veritabanı güncellemesi henüz uygulanmamış. Lütfen supabase/migrations/20261219_chat_wallpaper_support.sql ve 20261219_shared_chat_wallpaper_sync.sql dosyalarını Supabase SQL Editor üzerinden çalıştırın.';
   }
   const msg = (error?.message ?? '').trim();
   return msg || fallback;

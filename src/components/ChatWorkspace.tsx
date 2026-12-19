@@ -1778,6 +1778,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               className="pointer-events-none absolute inset-0 z-0 w-full h-full object-cover select-none"
               style={{
                 objectPosition: `${activeChatWallpaper.settings.posX}% ${activeChatWallpaper.settings.posY}%`,
+                transform:
+                  activeChatWallpaper.settings.zoom !== 1
+                    ? `scale(${activeChatWallpaper.settings.zoom})`
+                    : undefined,
+                transformOrigin: `${activeChatWallpaper.settings.posX}% ${activeChatWallpaper.settings.posY}%`,
               }}
             />
             <div
@@ -2108,7 +2113,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             e.stopPropagation();
                           }
                         }}
-                        className={`talko-message-surface max-w-full min-w-0 transition-transform ${clusterCorners} ${
+                        className={`talko-message-surface max-w-full min-w-0 transition-all duration-200 ${clusterCorners} ${
                           isMenuOpen ? 'scale-[0.985]' : ''
                         } ${
                           isImageMessage
@@ -2119,20 +2124,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         } ${
                           isDeleted
                             ? isOutgoing
-                              ? 'bg-blue-500/75 dark:bg-blue-900/50 text-blue-50/95 border border-blue-400/40 dark:border-blue-700/60 shadow-xs'
+                              ? activeChatThemeOption.outgoingDeletedClass
                               : 'bg-white/85 dark:bg-[#162236]/85 text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-slate-700 shadow-xs'
                             : isFailed
                               ? 'bg-red-600 dark:bg-red-700 text-white border border-red-400/50 dark:border-red-500/50 shadow-sm'
                               : isOutgoing
-                                ? 'bg-gradient-to-br from-[#0066FF] via-[#1B5FFF] to-[#4F46E5] dark:from-[#1D6FE8] dark:via-[#2563EB] dark:to-[#4F46E5] text-white shadow-[0_2px_10px_rgba(0,102,255,0.18)] dark:shadow-[0_2px_12px_rgba(37,99,235,0.24)]'
-                                : 'bg-white dark:bg-[#162236] text-gray-900 dark:text-slate-100 border border-slate-200/80 dark:border-slate-700/75 shadow-[0_1px_4px_rgba(15,23,42,0.06)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.28)]'
+                                ? `${activeChatThemeOption.outgoingBubbleClass} ${activeChatThemeOption.outgoingLinkClass}`
+                                : `${activeChatThemeOption.incomingBubbleClass} ${activeChatThemeOption.incomingLinkClass}`
                         }`}
                       >
                         {showGroupSenderName && (
                           <div
-                            className={`flex items-center gap-1 text-[11px] font-semibold text-[#0066FF] dark:text-blue-400 mb-1 min-w-0 ${
-                              isImageMessage ? 'px-1.5 pt-0.5' : ''
-                            }`}
+                            className={`flex items-center gap-1 text-[11px] font-semibold mb-1 min-w-0 ${
+                              activeChatThemeOption.accentTextClass
+                            } ${isImageMessage ? 'px-1.5 pt-0.5' : ''}`}
                           >
                             <span className="truncate">{senderLabel}</span>
                             {groupSender?.isOfficial ? (
@@ -2235,8 +2240,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             isFailed
                               ? 'text-red-100'
                               : isOutgoing
-                                ? 'text-blue-100/85'
-                                : 'text-slate-400 dark:text-slate-400'
+                                ? activeChatThemeOption.outgoingMetaClass
+                                : activeChatThemeOption.incomingMetaClass
                           }`}
                         >
                           {isEdited && (
@@ -2293,7 +2298,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                       }
                                       aria-label={`${readCount} kişi okudu, listeyi aç`}
                                       title={`${readCount} kişi okudu`}
-                                      className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 bg-white/18 hover:bg-white/28 text-[#7CE8FF] transition-colors cursor-pointer"
+                                      className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 transition-colors cursor-pointer ${activeChatThemeOption.outgoingReadPillClass}`}
                                     >
                                       <CheckCheck className="w-3.5 h-3.5 shrink-0" />
                                       <span className="text-[10px] font-semibold leading-none">
@@ -2307,7 +2312,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                   <span
                                     aria-label="Okundu"
                                     title="Okundu"
-                                    className="inline-flex items-center text-[#7CE8FF]"
+                                    className={`inline-flex items-center ${activeChatThemeOption.outgoingReadTickClass}`}
                                   >
                                     <CheckCheck className="w-3.5 h-3.5 shrink-0" />
                                   </span>
@@ -2319,7 +2324,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                   <span
                                     aria-label="Teslim edildi"
                                     title="Teslim edildi"
-                                    className="inline-flex items-center text-blue-100/75"
+                                    className={`inline-flex items-center ${activeChatThemeOption.outgoingTickClass}`}
                                   >
                                     <CheckCheck className="w-3.5 h-3.5 shrink-0" />
                                   </span>
@@ -2330,7 +2335,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 <span
                                   aria-label="Gönderildi"
                                   title="Gönderildi"
-                                  className="inline-flex items-center text-blue-100/75"
+                                  className={`inline-flex items-center ${activeChatThemeOption.outgoingTickClass}`}
                                 >
                                   <Check className="w-3.5 h-3.5 shrink-0" />
                                 </span>
@@ -2403,9 +2408,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     </div>
                   )}
 
-                  <div className="max-w-[82%] sm:max-w-[74%] md:max-w-[65%] min-w-0 rounded-[22px] rounded-bl-[6px] bg-white dark:bg-[#162236] border border-slate-200/80 dark:border-slate-700/75 shadow-[0_1px_4px_rgba(15,23,42,0.06)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.28)] px-3.5 py-2.5">
+                  <div
+                    className={`max-w-[82%] sm:max-w-[74%] md:max-w-[65%] min-w-0 rounded-[22px] rounded-bl-[6px] px-3.5 py-2.5 transition-colors ${activeChatThemeOption.incomingBubbleClass}`}
+                  >
                     {mode === 'group' && groupTypingLabel && (
-                      <p className="text-[11px] font-semibold text-[#0066FF] dark:text-blue-400 leading-snug mb-1.5 break-words [overflow-wrap:anywhere]">
+                      <p
+                        className={`text-[11px] font-semibold leading-snug mb-1.5 break-words [overflow-wrap:anywhere] ${activeChatThemeOption.accentTextClass}`}
+                      >
                         {groupTypingLabel}
                       </p>
                     )}
@@ -2414,9 +2423,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       aria-hidden="true"
                       className="inline-flex items-center gap-1.5 py-0.5"
                     >
-                      <span className="w-2 h-2 rounded-full bg-[#0066FF] dark:bg-blue-400 talko-typing-dot talko-typing-dot-1" />
-                      <span className="w-2 h-2 rounded-full bg-[#0066FF] dark:bg-blue-400 talko-typing-dot talko-typing-dot-2" />
-                      <span className="w-2 h-2 rounded-full bg-[#0066FF] dark:bg-blue-400 talko-typing-dot talko-typing-dot-3" />
+                      <span
+                        className={`w-2 h-2 rounded-full talko-typing-dot talko-typing-dot-1 ${activeChatThemeOption.typingDotClass}`}
+                      />
+                      <span
+                        className={`w-2 h-2 rounded-full talko-typing-dot talko-typing-dot-2 ${activeChatThemeOption.typingDotClass}`}
+                      />
+                      <span
+                        className={`w-2 h-2 rounded-full talko-typing-dot talko-typing-dot-3 ${activeChatThemeOption.typingDotClass}`}
+                      />
                     </div>
                   </div>
                 </div>

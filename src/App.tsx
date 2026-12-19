@@ -75,6 +75,7 @@ import { supabase } from './lib/supabase';
 import {
   clearWallpaperSignedUrlCache,
   fetchMyConversationWallpapers,
+  normalizeWallpaperSettings,
   removeConversationChatWallpaper,
   resolveChatWallpaperSignedUrl,
   updateConversationWallpaperSettings,
@@ -322,6 +323,10 @@ export default function App() {
   const mobileRightOpenRef = useRef(false);
   const groupParticipantsRef = useRef<UserDirectoryItem[]>([]);
   const conversationsRef = useRef<ChatSummary[]>([]);
+  const conversationWallpapersRef = useRef<
+    Record<string, ConversationWallpaper>
+  >({});
+  const wallpaperRetryRef = useRef<Set<string>>(new Set());
   const accessTokenRef = useRef<string | null>(null);
   const presenceChannelRef = useRef<RealtimeChannel | null>(null);
   const typingChannelRef = useRef<RealtimeChannel | null>(null);
@@ -343,6 +348,10 @@ export default function App() {
   useEffect(() => {
     conversationsRef.current = conversations;
   }, [conversations]);
+
+  useEffect(() => {
+    conversationWallpapersRef.current = conversationWallpapers;
+  }, [conversationWallpapers]);
 
   useEffect(() => {
     currentUserIdRef.current = session?.user?.id ?? null;
@@ -997,6 +1006,80 @@ export default function App() {
       });
     };
 
+    const evictWallpaperUrl = (stalePath: string | null) => {
+      if (!stalePath) return;
+      wallpaperRetryRef.current.delete(stalePath);
+      clearWallpaperSignedUrlCache(stalePath);
+      setWallpaperSignedUrls((prev) => {
+        if (!(stalePath in prev)) return prev;
+        const next = { ...prev };
+        delete next[stalePath];
+        return next;
+      });
+    };
+
+    const refreshConversationWallpapers = () => {
+      void fetchMyConversationWallpapers().then((wallpapersMap) => {
+        if (currentUserIdRef.current !== userId) return;
+        const prevMap = conversationWallpapersRef.current;
+        for (const [convId, prevWp] of Object.entries(prevMap)) {
+          const nextWp = wallpapersMap[convId];
+          if (!nextWp || nextWp.path !== prevWp.path) {
+            evictWallpaperUrl(prevWp.path);
+          }
+        }
+        setConversationWallpapers(wallpapersMap);
+      });
+    };
+
+    const applyRealtimeWallpaperRow = (
+      convId: string,
+      rawPath: string | null,
+      rawSettings: Record<string, unknown> | null | undefined
+    ) => {
+      const prevWp = conversationWallpapersRef.current[convId] ?? null;
+      const cleanPath = typeof rawPath === 'string' ? rawPath.trim() : '';
+
+      if (!cleanPath) {
+        if (prevWp) {
+          evictWallpaperUrl(prevWp.path);
+        }
+        setConversationWallpapers((prev) => {
+          if (!(convId in prev)) return prev;
+          const next = { ...prev };
+          delete next[convId];
+          return next;
+        });
+        return;
+      }
+
+      const nextSettings = normalizeWallpaperSettings(rawSettings);
+      if (prevWp && prevWp.path !== cleanPath) {
+        evictWallpaperUrl(prevWp.path);
+      }
+
+      setConversationWallpapers((prev) => {
+        const current = prev[convId];
+        if (
+          current &&
+          current.path === cleanPath &&
+          current.settings.dim === nextSettings.dim &&
+          current.settings.zoom === nextSettings.zoom &&
+          current.settings.posX === nextSettings.posX &&
+          current.settings.posY === nextSettings.posY
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [convId]: {
+            path: cleanPath,
+            settings: nextSettings,
+          },
+        };
+      });
+    };
+
     const syncActiveAndConversations = (silentMessages: boolean) => {
       void (async () => {
         const convId = activeConversationIdRef.current;
@@ -1010,6 +1093,7 @@ export default function App() {
           void refreshModerationStatus();
           void refreshConversations();
           refreshConversationThemes();
+          refreshConversationWallpapers();
           if (silentMessages && convId) {
             void loadConversationHistory(
               convId,
@@ -1349,6 +1433,8 @@ export default function App() {
             conversation_id?: string;
             user_id?: string;
             chat_theme?: string | null;
+            chat_wallpaper_path?: string | null;
+            chat_wallpaper_settings?: Record<string, unknown> | null;
           };
           if (
             row?.conversation_id &&
@@ -1366,6 +1452,15 @@ export default function App() {
               );
             } else {
               refreshConversationThemes();
+            }
+            if ('chat_wallpaper_path' in row) {
+              applyRealtimeWallpaperRow(
+                row.conversation_id,
+                row.chat_wallpaper_path ?? null,
+                row.chat_wallpaper_settings
+              );
+            } else {
+              refreshConversationWallpapers();
             }
           }
           void refreshConversations();
@@ -1386,6 +1481,8 @@ export default function App() {
             last_delivered_at?: string | null;
             last_read_at?: string | null;
             chat_theme?: string | null;
+            chat_wallpaper_path?: string | null;
+            chat_wallpaper_settings?: Record<string, unknown> | null;
           };
           if (row?.conversation_id && row?.user_id) {
             if (row.conversation_id === activeConversationIdRef.current) {
@@ -1424,6 +1521,13 @@ export default function App() {
                   prev[row.conversation_id!] === nextTheme
                     ? prev
                     : { ...prev, [row.conversation_id!]: nextTheme }
+                );
+              }
+              if ('chat_wallpaper_path' in row) {
+                applyRealtimeWallpaperRow(
+                  row.conversation_id,
+                  row.chat_wallpaper_path ?? null,
+                  row.chat_wallpaper_settings
                 );
               }
               void refreshConversations();
@@ -1627,6 +1731,7 @@ export default function App() {
             void refreshConversations();
             void refreshModerationStatus();
             refreshConversationThemes();
+            refreshConversationWallpapers();
             const convId = activeConversationIdRef.current;
             if (convId) {
               void loadConversationHistory(
@@ -2960,7 +3065,6 @@ export default function App() {
   const activeChatWallpaperUrl = activeWallpaperPath
     ? (wallpaperSignedUrls[activeWallpaperPath] ?? null)
     : null;
-  const wallpaperRetryRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!activeWallpaperPath || wallpaperSignedUrls[activeWallpaperPath]) return;

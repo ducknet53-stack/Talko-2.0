@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
+  CheckCheck,
   Image as ImageIcon,
   Loader2,
   Move,
@@ -430,7 +431,7 @@ export const ChatThemeModal: React.FC<ChatThemeModalProps> = ({
               Sohbet Teması
             </h2>
             <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate">
-              {chatTitle} · Yalnızca bu sohbette geçerli
+              {chatTitle} · Tüm sohbet katılımcılarında ortak görünür
             </p>
           </div>
           <button
@@ -563,6 +564,12 @@ export const ChatThemeModal: React.FC<ChatThemeModalProps> = ({
                             width: '100%',
                             height: '100%',
                             objectFit: 'cover',
+                            objectPosition: `${settings.posX}% ${settings.posY}%`,
+                            transform:
+                              settings.zoom !== 1
+                                ? `scale(${settings.zoom})`
+                                : undefined,
+                            transformOrigin: `${settings.posX}% ${settings.posY}%`,
                             userSelect: 'none',
                             pointerEvents: 'none',
                           }
@@ -588,11 +595,28 @@ export const ChatThemeModal: React.FC<ChatThemeModalProps> = ({
                 </div>
 
                 <div className="space-y-2 pb-1">
-                  <div className="max-w-[82%] px-3 py-2 rounded-2xl rounded-bl-sm bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-100 text-[11.5px] leading-snug shadow-xs border border-black/5 dark:border-white/5">
-                    Bu sohbetin yeni görünümü nasıl olmuş?
+                  <div
+                    className={`max-w-[84%] px-3 py-2 rounded-2xl rounded-bl-sm text-[11.5px] leading-snug transition-colors ${previewColorOption.incomingBubbleClass}`}
+                  >
+                    <p>Bu sohbetin yeni görünümü nasıl olmuş?</p>
+                    <div
+                      className={`mt-1 flex items-center justify-end text-[9.5px] leading-none tabular-nums ${previewColorOption.incomingMetaClass}`}
+                    >
+                      <span>14:22</span>
+                    </div>
                   </div>
-                  <div className="ml-auto max-w-[82%] px-3 py-2 rounded-2xl rounded-br-sm bg-[#0066FF] text-white text-[11.5px] leading-snug shadow-xs">
-                    Harika görünüyor, mesajlar çok net okunuyor!
+                  <div
+                    className={`ml-auto max-w-[84%] px-3 py-2 rounded-2xl rounded-br-sm text-[11.5px] leading-snug transition-colors ${previewColorOption.outgoingBubbleClass}`}
+                  >
+                    <p>Harika görünüyor, mesajlar çok net okunuyor!</p>
+                    <div
+                      className={`mt-1 flex items-center justify-end gap-1 text-[9.5px] leading-none tabular-nums ${previewColorOption.outgoingMetaClass}`}
+                    >
+                      <span>14:23</span>
+                      <CheckCheck
+                        className={`w-3 h-3 shrink-0 ${previewColorOption.outgoingReadTickClass}`}
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -632,7 +656,7 @@ export const ChatThemeModal: React.FC<ChatThemeModalProps> = ({
               {activeWallpaper && (
                 <div className="rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/75 dark:bg-amber-950/30 p-3 flex items-center justify-between gap-2.5">
                   <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-snug">
-                    Bu sohbette özel bir fotoğraf arka planı aktif. Saf rengi
+                    Bu sohbette ortak bir fotoğraf arka planı aktif. Saf rengi
                     görmek için fotoğrafı kaldırabilirsiniz.
                   </p>
                   <button
@@ -803,8 +827,8 @@ export const ChatThemeModal: React.FC<ChatThemeModalProps> = ({
 
               {!displayedPhotoUrl && (
                 <p className="text-[11px] text-center text-gray-500 dark:text-gray-400 leading-relaxed">
-                  Fotoğrafınız yalnızca sizin hesabınıza özel saklanır ve sıkıştırılarak
-                  bu sohbetin mesaj arkasına uygulanır.
+                  Fotoğraf private depolama alanında saklanır, sıkıştırılır ve
+                  yalnızca bu sohbetin katılımcılarıyla anlık paylaşılır.
                 </p>
               )}
             </div>
