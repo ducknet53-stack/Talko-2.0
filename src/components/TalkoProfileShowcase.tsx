@@ -199,7 +199,7 @@ export const TalkoProfileShowcase: React.FC<TalkoProfileShowcaseProps> = ({
 
       <div className="px-5 pb-6">
         <div className="relative z-20 -mt-12 mb-4">
-          <div className="relative inline-block">
+          <div className="relative inline-flex leading-none">
             <CosmeticAvatarFrame
               size="2xl"
               avatarFrame={cosmetics.avatarFrame}

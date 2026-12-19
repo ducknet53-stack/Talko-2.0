@@ -66,9 +66,9 @@ import {
   MessageReadersModal,
   type MessageReaderEntry,
 } from './MessageReadersModal';
+import { AvatarWithPresence } from './AvatarWithPresence';
 import { FormattedAnnouncementText } from './FormattedAnnouncementText';
 import { OfficialBadge } from './OfficialBadge';
-import { PresenceDot } from './PresenceDot';
 import { SnowSurpriseGiftCard } from './SnowSurpriseGiftCard';
 import { TalkoLogo } from './TalkoLogo';
 import { UserAvatar } from './UserAvatar';
@@ -1579,38 +1579,26 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               }
               className="flex items-center gap-3 min-w-0 flex-1 text-left rounded-xl py-1 px-1.5 -ml-1.5 hover:bg-gray-100/80 dark:hover:bg-gray-800/70 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
             >
-              <div className="relative shrink-0">
-                <CosmeticAvatarFrame
-                  size="sm"
-                  isGroup={mode === 'group'}
-                  avatarFrame={
-                    mode === 'chat' && !targetIsBanned
-                      ? targetCosmetics?.avatarFrame
-                      : null
-                  }
-                  avatarEffect={
-                    mode === 'chat' && !targetIsBanned
-                      ? targetCosmetics?.avatarEffect
-                      : null
-                  }
-                  innerClassName="bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400"
-                >
-                  <UserAvatar
-                    src={targetAvatarUrl}
-                    alt={resolvedTitle}
-                    isGroup={mode === 'group'}
-                    iconClassName="w-5 h-5"
-                    iconStrokeWidth={1.85}
-                  />
-                </CosmeticAvatarFrame>
-                {mode === 'chat' && !targetIsOfficial && (
-                  <PresenceDot
-                    isOnline={targetIsOnline}
-                    size="xs"
-                    className="absolute -bottom-0.5 -right-0.5 z-10"
-                  />
-                )}
-              </div>
+              <AvatarWithPresence
+                src={targetAvatarUrl}
+                alt={resolvedTitle}
+                size="sm"
+                isGroup={mode === 'group'}
+                avatarFrame={
+                  mode === 'chat' && !targetIsBanned
+                    ? targetCosmetics?.avatarFrame
+                    : null
+                }
+                avatarEffect={
+                  mode === 'chat' && !targetIsBanned
+                    ? targetCosmetics?.avatarEffect
+                    : null
+                }
+                showPresence={mode === 'chat' && !targetIsOfficial}
+                isOnline={targetIsOnline}
+                iconClassName="w-5 h-5"
+                iconStrokeWidth={1.85}
+              />
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 min-w-0">
@@ -1659,38 +1647,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </button>
           ) : (
             <div className="flex items-center gap-3 min-w-0 flex-1">
-              <div className="relative shrink-0">
-                <CosmeticAvatarFrame
-                  size="sm"
-                  isGroup={mode === 'group'}
-                  avatarFrame={
-                    mode === 'chat' && !targetIsBanned
-                      ? targetCosmetics?.avatarFrame
-                      : null
-                  }
-                  avatarEffect={
-                    mode === 'chat' && !targetIsBanned
-                      ? targetCosmetics?.avatarEffect
-                      : null
-                  }
-                  innerClassName="bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400"
-                >
-                  <UserAvatar
-                    src={targetAvatarUrl}
-                    alt={resolvedTitle}
-                    isGroup={mode === 'group'}
-                    iconClassName="w-5 h-5"
-                    iconStrokeWidth={1.85}
-                  />
-                </CosmeticAvatarFrame>
-                {mode === 'chat' && !targetIsBanned && !targetIsOfficial && (
-                  <PresenceDot
-                    isOnline={targetIsOnline}
-                    size="xs"
-                    className="absolute -bottom-0.5 -right-0.5 z-10"
-                  />
-                )}
-              </div>
+              <AvatarWithPresence
+                src={targetAvatarUrl}
+                alt={resolvedTitle}
+                size="sm"
+                isGroup={mode === 'group'}
+                avatarFrame={
+                  mode === 'chat' && !targetIsBanned
+                    ? targetCosmetics?.avatarFrame
+                    : null
+                }
+                avatarEffect={
+                  mode === 'chat' && !targetIsBanned
+                    ? targetCosmetics?.avatarEffect
+                    : null
+                }
+                showPresence={
+                  mode === 'chat' && !targetIsBanned && !targetIsOfficial
+                }
+                isOnline={targetIsOnline}
+                iconClassName="w-5 h-5"
+                iconStrokeWidth={1.85}
+              />
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 min-w-0">

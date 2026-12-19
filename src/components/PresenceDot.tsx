@@ -24,7 +24,7 @@ export const PresenceDot: React.FC<PresenceDotProps> = ({
       role="status"
       aria-label={label}
       title={label}
-      className={`rounded-full border-white dark:border-gray-900 pointer-events-none shrink-0 transition-colors ${
+      className={`block rounded-full border-white dark:border-gray-900 pointer-events-none shrink-0 transition-colors ${
         SIZE_CLASSES[size]
       } ${
         isOnline ? 'bg-emerald-500' : 'bg-gray-400 dark:bg-gray-500'

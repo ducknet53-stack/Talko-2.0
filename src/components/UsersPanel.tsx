@@ -18,8 +18,8 @@ import type {
   UserDirectoryItem,
   UserRole,
 } from '../types/talko';
+import { AvatarWithPresence } from './AvatarWithPresence';
 import { OfficialBadge } from './OfficialBadge';
-import { PresenceDot } from './PresenceDot';
 import { TalkoLogo } from './TalkoLogo';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -227,27 +227,16 @@ export const UsersPanel: React.FC<UsersPanelProps> = React.memo(
                     onClick={() => onSelectUserProfile(user)}
                     className="w-full flex items-center gap-3 p-3 rounded-xl border border-gray-100 dark:border-gray-800 hover:bg-blue-50/70 dark:hover:bg-blue-950/30 hover:border-blue-200 dark:hover:border-blue-900/50 transition-colors text-left min-w-0 cursor-pointer"
                   >
-                    <div className="relative shrink-0">
-                      <CosmeticAvatarFrame
-                        size="md"
-                        avatarFrame={user.equippedAvatarFrame}
-                        avatarEffect={user.equippedAvatarEffect}
-                        innerClassName="bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400"
-                      >
-                        <UserAvatar
-                          src={user.avatarUrl}
-                          alt={user.displayName}
-                          iconClassName="w-5 h-5"
-                        />
-                      </CosmeticAvatarFrame>
-                      {!isOfficial && (
-                        <PresenceDot
-                          isOnline={statusInfo.isOnline}
-                          size="sm"
-                          className="absolute -bottom-0.5 -right-0.5 z-10"
-                        />
-                      )}
-                    </div>
+                    <AvatarWithPresence
+                      src={user.avatarUrl}
+                      alt={user.displayName}
+                      size="md"
+                      avatarFrame={user.equippedAvatarFrame}
+                      avatarEffect={user.equippedAvatarEffect}
+                      showPresence={!isOfficial}
+                      isOnline={statusInfo.isOnline}
+                      iconClassName="w-5 h-5"
+                    />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1 min-w-0">
                         <p className="font-semibold text-sm text-gray-900 dark:text-gray-100 truncate">

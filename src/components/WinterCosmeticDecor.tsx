@@ -513,7 +513,7 @@ export const CosmeticAvatarFrame: React.FC<CosmeticAvatarFrameProps> = ({
     : 'rounded-full';
 
   return (
-    <div className={`relative inline-flex items-center justify-center shrink-0 ${cfg.wrapperClass}`}>
+    <div className={`relative flex items-center justify-center shrink-0 ${cfg.wrapperClass}`}>
       {/* Layer 1: Soft prismatic sapphire-cyan halo behind avatar */}
       {hasIceAura && (
         <span

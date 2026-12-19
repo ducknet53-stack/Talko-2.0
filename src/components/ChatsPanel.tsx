@@ -19,8 +19,8 @@ import type {
   UserDirectoryItem,
   UserRole,
 } from '../types/talko';
+import { AvatarWithPresence } from './AvatarWithPresence';
 import { OfficialBadge } from './OfficialBadge';
-import { PresenceDot } from './PresenceDot';
 import { TalkoLogo } from './TalkoLogo';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -268,32 +268,26 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                         : 'hover:bg-gray-50 dark:hover:bg-gray-800/40'
                     }`}
                   >
-                    <div className="relative shrink-0">
-                      <CosmeticAvatarFrame
-                        size="lg"
-                        isGroup={chat.isGroup}
-                        avatarFrame={otherCosmetics?.equippedAvatarFrame}
-                        avatarEffect={otherCosmetics?.equippedAvatarEffect}
-                        innerClassName="bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400"
-                      >
-                        <UserAvatar
-                          src={chat.avatarUrl}
-                          alt={chat.displayName}
-                          isGroup={chat.isGroup}
-                          iconClassName="w-5 h-5"
-                        />
-                      </CosmeticAvatarFrame>
-                      {!chat.isGroup &&
-                        chat.otherUserId &&
+                    <AvatarWithPresence
+                      src={chat.avatarUrl}
+                      alt={chat.displayName}
+                      size="lg"
+                      isGroup={chat.isGroup}
+                      avatarFrame={otherCosmetics?.equippedAvatarFrame}
+                      avatarEffect={otherCosmetics?.equippedAvatarEffect}
+                      showPresence={
+                        !chat.isGroup &&
+                        Boolean(chat.otherUserId) &&
                         !chat.otherIsBanned &&
-                        !chat.otherIsOfficial && (
-                          <PresenceDot
-                            isOnline={Boolean(onlineUserIds?.has(chat.otherUserId))}
-                            size="sm"
-                            className="absolute -bottom-0.5 -right-0.5 z-10"
-                          />
-                        )}
-                    </div>
+                        !chat.otherIsOfficial
+                      }
+                      isOnline={
+                        chat.otherUserId
+                          ? Boolean(onlineUserIds?.has(chat.otherUserId))
+                          : false
+                      }
+                      iconClassName="w-5 h-5"
+                    />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between mb-0.5 min-w-0">
                         <div className="flex items-center gap-1.5 min-w-0">
