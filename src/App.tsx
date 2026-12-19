@@ -73,8 +73,17 @@ import {
 } from './lib/sound';
 import { supabase } from './lib/supabase';
 import {
+  clearWallpaperSignedUrlCache,
+  fetchMyConversationWallpapers,
+  removeConversationChatWallpaper,
+  resolveChatWallpaperSignedUrl,
+  updateConversationWallpaperSettings,
+  uploadAndSaveChatWallpaper,
+} from './lib/chatWallpapers';
+import {
   fetchMyConversationThemes,
   fetchMyWinterFestivalState,
+  isValidChatThemeKey,
   recordProfilePreferencePersonalization,
   setConversationChatTheme,
 } from './lib/winterFestival';
@@ -83,7 +92,9 @@ import type {
   ChatMessageItem,
   ChatSummary,
   ChatThemeKey,
+  ChatWallpaperSettings,
   ConversationParticipantReceipt,
+  ConversationWallpaper,
   EquippedWinterCosmetics,
   MessageRecord,
   ModalKind,
@@ -297,6 +308,12 @@ export default function App() {
   const [conversationThemes, setConversationThemes] = useState<
     Record<string, ChatThemeKey>
   >({});
+  const [conversationWallpapers, setConversationWallpapers] = useState<
+    Record<string, ConversationWallpaper>
+  >({});
+  const [wallpaperSignedUrls, setWallpaperSignedUrls] = useState<
+    Record<string, string>
+  >({});
 
   const activeConversationIdRef = useRef<string | null>(null);
   const currentUserIdRef = useRef<string | null>(null);
@@ -473,6 +490,9 @@ export default function App() {
         setWinterFestivalOpen(false);
         setWinterFestivalTargetEventId(null);
         setConversationThemes({});
+        setConversationWallpapers({});
+        setWallpaperSignedUrls({});
+        clearWallpaperSignedUrlCache();
         wasBannedRef.current = false;
       }
     });
@@ -717,6 +737,9 @@ export default function App() {
         setWinterFestivalState(null);
         setWinterFestivalTargetEventId(null);
         setConversationThemes({});
+        setConversationWallpapers({});
+        setWallpaperSignedUrls({});
+        clearWallpaperSignedUrlCache();
         setActiveConversationId(null);
         setActiveMessages([]);
         setHasMoreMessages(false);
@@ -736,13 +759,14 @@ export default function App() {
         return;
       }
 
-      const [ownRes, dirRes, convRes, festivalRes, chatThemesMap] =
+      const [ownRes, dirRes, convRes, festivalRes, chatThemesMap, wallpapersMap] =
         await Promise.all([
           fetchOwnProfile(userId),
           fetchDirectoryProfiles(userId),
           fetchMyConversations(),
           fetchMyWinterFestivalState(),
           fetchMyConversationThemes(),
+          fetchMyConversationWallpapers(),
         ]);
 
       if (currentUserIdRef.current !== userId) return;
@@ -761,6 +785,7 @@ export default function App() {
         setWinterFestivalState(festivalRes.state);
       }
       setConversationThemes(chatThemesMap);
+      setConversationWallpapers(wallpapersMap);
 
       if (!convRes.error && convRes.chats.length > 0) {
         void markConversationsDelivered(convRes.chats.map((c) => c.id));
@@ -880,6 +905,9 @@ export default function App() {
       setWinterFestivalState(null);
       setWinterFestivalTargetEventId(null);
       setConversationThemes({});
+      setConversationWallpapers({});
+      setWallpaperSignedUrls({});
+      clearWallpaperSignedUrlCache();
       setTypingUsersById({});
     } else if (prevBanned && !nextBanned) {
       void loadUserContext(userId);
@@ -961,6 +989,14 @@ export default function App() {
         window.innerWidth >= 768 ||
         mobileRightOpenRef.current);
 
+    const refreshConversationThemes = () => {
+      void fetchMyConversationThemes().then((themesMap) => {
+        if (currentUserIdRef.current === userId) {
+          setConversationThemes(themesMap);
+        }
+      });
+    };
+
     const syncActiveAndConversations = (silentMessages: boolean) => {
       void (async () => {
         const convId = activeConversationIdRef.current;
@@ -973,6 +1009,7 @@ export default function App() {
         if (document.visibilityState === 'visible') {
           void refreshModerationStatus();
           void refreshConversations();
+          refreshConversationThemes();
           if (silentMessages && convId) {
             void loadConversationHistory(
               convId,
@@ -1311,12 +1348,25 @@ export default function App() {
           const row = payload.new as {
             conversation_id?: string;
             user_id?: string;
+            chat_theme?: string | null;
           };
           if (
             row?.conversation_id &&
             row.conversation_id === activeConversationIdRef.current
           ) {
             void loadConversationParticipants(row.conversation_id);
+          }
+          if (row?.user_id === userId && row.conversation_id) {
+            if (isValidChatThemeKey(row.chat_theme)) {
+              const nextTheme = row.chat_theme;
+              setConversationThemes((prev) =>
+                prev[row.conversation_id!] === nextTheme
+                  ? prev
+                  : { ...prev, [row.conversation_id!]: nextTheme }
+              );
+            } else {
+              refreshConversationThemes();
+            }
           }
           void refreshConversations();
         }
@@ -1335,6 +1385,7 @@ export default function App() {
             joined_at?: string | null;
             last_delivered_at?: string | null;
             last_read_at?: string | null;
+            chat_theme?: string | null;
           };
           if (row?.conversation_id && row?.user_id) {
             if (row.conversation_id === activeConversationIdRef.current) {
@@ -1367,6 +1418,14 @@ export default function App() {
               });
             }
             if (row.user_id === userId) {
+              if (isValidChatThemeKey(row.chat_theme)) {
+                const nextTheme = row.chat_theme;
+                setConversationThemes((prev) =>
+                  prev[row.conversation_id!] === nextTheme
+                    ? prev
+                    : { ...prev, [row.conversation_id!]: nextTheme }
+                );
+              }
               void refreshConversations();
             }
           }
@@ -1567,6 +1626,7 @@ export default function App() {
           if (hasSubscribedOnce) {
             void refreshConversations();
             void refreshModerationStatus();
+            refreshConversationThemes();
             const convId = activeConversationIdRef.current;
             if (convId) {
               void loadConversationHistory(
@@ -2893,6 +2953,144 @@ export default function App() {
     []
   );
 
+  const activeChatWallpaper: ConversationWallpaper | null = activeConversationId
+    ? (conversationWallpapers[activeConversationId] ?? null)
+    : null;
+  const activeWallpaperPath = activeChatWallpaper?.path ?? null;
+  const activeChatWallpaperUrl = activeWallpaperPath
+    ? (wallpaperSignedUrls[activeWallpaperPath] ?? null)
+    : null;
+  const wallpaperRetryRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!activeWallpaperPath || wallpaperSignedUrls[activeWallpaperPath]) return;
+    let active = true;
+    void resolveChatWallpaperSignedUrl(activeWallpaperPath).then((url) => {
+      if (!active || !url) return;
+      wallpaperRetryRef.current.delete(activeWallpaperPath);
+      setWallpaperSignedUrls((prev) =>
+        prev[activeWallpaperPath] === url
+          ? prev
+          : { ...prev, [activeWallpaperPath]: url }
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeWallpaperPath, wallpaperSignedUrls]);
+
+  const handleSaveChatWallpaper = useCallback(
+    async (params: {
+      file: File;
+      settings: ChatWallpaperSettings;
+      cropAspect: number;
+    }): Promise<string | null> => {
+      const convId = activeConversationIdRef.current;
+      const userId = currentUserIdRef.current;
+      if (!convId || !userId) return 'Aktif sohbet bulunamadı.';
+
+      const res = await uploadAndSaveChatWallpaper({
+        userId,
+        conversationId: convId,
+        file: params.file,
+        settings: params.settings,
+        cropAspect: params.cropAspect,
+      });
+      if (res.error || !res.wallpaper) {
+        return res.error || 'Arka plan fotoğrafı kaydedilemedi.';
+      }
+
+      if (currentUserIdRef.current !== userId) return null;
+
+      setConversationWallpapers((prev) => ({
+        ...prev,
+        [convId]: res.wallpaper!,
+      }));
+      if (res.signedUrl) {
+        const savedPath = res.wallpaper.path;
+        wallpaperRetryRef.current.delete(savedPath);
+        setWallpaperSignedUrls((prev) => ({
+          ...prev,
+          [savedPath]: res.signedUrl!,
+        }));
+      }
+
+      const festRes = await fetchMyWinterFestivalState();
+      if (currentUserIdRef.current === userId && !festRes.error) {
+        setWinterFestivalState(festRes.state);
+      }
+      return null;
+    },
+    []
+  );
+
+  const handleUpdateWallpaperSettings = useCallback(
+    async (settings: ChatWallpaperSettings): Promise<string | null> => {
+      const convId = activeConversationIdRef.current;
+      const userId = currentUserIdRef.current;
+      const currentWp = convId ? conversationWallpapers[convId] : null;
+      if (!convId || !userId || !currentWp) return 'Güncellenecek arka plan bulunamadı.';
+
+      const res = await updateConversationWallpaperSettings({
+        conversationId: convId,
+        wallpaperPath: currentWp.path,
+        settings,
+      });
+      if (res.error || !res.wallpaper) {
+        return res.error || 'Arka plan ayarları kaydedilemedi.';
+      }
+
+      setConversationWallpapers((prev) => ({
+        ...prev,
+        [convId]: res.wallpaper!,
+      }));
+      return null;
+    },
+    [conversationWallpapers]
+  );
+
+  const handleRemoveChatWallpaper = useCallback(async (): Promise<string | null> => {
+    const convId = activeConversationIdRef.current;
+    const userId = currentUserIdRef.current;
+    if (!convId || !userId) return 'Aktif sohbet bulunamadı.';
+
+    const currentPath = conversationWallpapers[convId]?.path ?? null;
+    const res = await removeConversationChatWallpaper({
+      conversationId: convId,
+      currentPath,
+    });
+    if (res.error) return res.error;
+
+    setConversationWallpapers((prev) => {
+      if (!(convId in prev)) return prev;
+      const next = { ...prev };
+      delete next[convId];
+      return next;
+    });
+    if (currentPath) {
+      wallpaperRetryRef.current.delete(currentPath);
+      setWallpaperSignedUrls((prev) => {
+        if (!(currentPath in prev)) return prev;
+        const next = { ...prev };
+        delete next[currentPath];
+        return next;
+      });
+    }
+    return null;
+  }, [conversationWallpapers]);
+
+  const handleWallpaperLoadError = useCallback(() => {
+    if (!activeWallpaperPath) return;
+    if (wallpaperRetryRef.current.has(activeWallpaperPath)) return;
+    wallpaperRetryRef.current.add(activeWallpaperPath);
+    void resolveChatWallpaperSignedUrl(activeWallpaperPath, {
+      forceRefresh: true,
+    }).then((url) => {
+      if (!url) return;
+      setWallpaperSignedUrls((prev) => ({ ...prev, [activeWallpaperPath]: url }));
+    });
+  }, [activeWallpaperPath]);
+
   const handleCosmeticsChanged = useCallback(
     (equipped: EquippedWinterCosmetics) => {
       setOwnProfile((prev) =>
@@ -3190,6 +3388,8 @@ export default function App() {
           targetIsOfficial={targetIsOfficial}
           targetCosmetics={activeTargetCosmetics}
           activeChatTheme={activeChatTheme}
+          activeChatWallpaper={activeChatWallpaper}
+          activeChatWallpaperUrl={activeChatWallpaperUrl}
           viewerIsOfficial={effectiveIsOfficial}
           verifiedBadgeUrl={verifiedBadgeUrl}
           activeMute={moderationStatus.activeMute}
@@ -3220,6 +3420,16 @@ export default function App() {
           onChangeChatTheme={
             activeConversationId ? handleChangeChatTheme : undefined
           }
+          onSaveChatWallpaper={
+            activeConversationId ? handleSaveChatWallpaper : undefined
+          }
+          onUpdateWallpaperSettings={
+            activeConversationId ? handleUpdateWallpaperSettings : undefined
+          }
+          onRemoveChatWallpaper={
+            activeConversationId ? handleRemoveChatWallpaper : undefined
+          }
+          onWallpaperLoadError={handleWallpaperLoadError}
           onOpenWinterFestival={handleOpenWinterFestival}
           onTypingChange={handleTypingChange}
           onOpenTargetProfile={
@@ -3368,6 +3578,7 @@ export default function App() {
         targetEventId={winterFestivalTargetEventId}
         initialState={winterFestivalState}
         ownProfile={ownProfile}
+        userEmail={session.user.email ?? null}
         verifiedBadgeUrl={verifiedBadgeUrl}
         onClose={() => setWinterFestivalOpen(false)}
         onStateUpdated={(next) => setWinterFestivalState(next)}

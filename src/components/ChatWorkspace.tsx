@@ -49,18 +49,18 @@ import {
   formatTypingBubbleLabel,
   type TypingUserInfo,
 } from '../lib/presence';
-import {
-  CHAT_THEME_OPTIONS,
-  getChatThemeOption,
-} from '../lib/winterFestival';
+import { getChatThemeOption } from '../lib/winterFestival';
 import type {
   ActiveMuteInfo,
   ChatMessageItem,
   ChatThemeKey,
+  ChatWallpaperSettings,
   ConversationParticipantReceipt,
+  ConversationWallpaper,
   EquippedWinterCosmetics,
   UserDirectoryItem,
 } from '../types/talko';
+import { ChatThemeModal } from './ChatThemeModal';
 import { EmojiPicker } from './EmojiPicker';
 import {
   MessageReadersModal,
@@ -117,6 +117,8 @@ interface ChatWorkspaceProps {
   targetIsOfficial?: boolean;
   targetCosmetics?: EquippedWinterCosmetics | null;
   activeChatTheme?: ChatThemeKey;
+  activeChatWallpaper?: ConversationWallpaper | null;
+  activeChatWallpaperUrl?: string | null;
   viewerIsOfficial?: boolean;
   verifiedBadgeUrl?: string | null;
   activeMute?: ActiveMuteInfo | null;
@@ -153,6 +155,16 @@ interface ChatWorkspaceProps {
     giftDeliveryId: string
   ) => Promise<{ ok: boolean; error: string | null }>;
   onChangeChatTheme?: (theme: ChatThemeKey) => Promise<void> | void;
+  onSaveChatWallpaper?: (params: {
+    file: File;
+    settings: ChatWallpaperSettings;
+    cropAspect: number;
+  }) => Promise<string | null>;
+  onUpdateWallpaperSettings?: (
+    settings: ChatWallpaperSettings
+  ) => Promise<string | null>;
+  onRemoveChatWallpaper?: () => Promise<string | null>;
+  onWallpaperLoadError?: () => void;
   onOpenWinterFestival?: (eventId?: string | null) => void;
   onTypingChange?: (isTyping: boolean) => void;
   onOpenTargetProfile?: () => void;
@@ -510,6 +522,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   targetIsOfficial = false,
   targetCosmetics = null,
   activeChatTheme = 'default',
+  activeChatWallpaper = null,
+  activeChatWallpaperUrl = null,
   viewerIsOfficial = false,
   verifiedBadgeUrl = null,
   activeMute = null,
@@ -536,6 +550,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onReportMessage,
   onOpenOfficialGift,
   onChangeChatTheme,
+  onSaveChatWallpaper,
+  onUpdateWallpaperSettings,
+  onRemoveChatWallpaper,
+  onWallpaperLoadError,
   onOpenWinterFestival,
   onTypingChange,
   onOpenTargetProfile,
@@ -546,7 +564,6 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [draft, setDraft] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
-  const [savingTheme, setSavingTheme] = useState(false);
   const [pendingImage, setPendingImage] = useState<PendingImageState | null>(
     null
   );
@@ -1527,16 +1544,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     (Boolean(pendingImage) || Boolean(draft.trim()));
   const canOpenProfile = Boolean(onOpenTargetProfile) && !targetIsBanned;
   const activeChatThemeOption = getChatThemeOption(activeChatTheme);
+  const hasCustomChatTheme =
+    activeChatTheme !== 'default' || Boolean(activeChatWallpaper);
 
   const handleSelectChatTheme = async (nextTheme: ChatThemeKey) => {
-    if (!onChangeChatTheme || savingTheme) return;
-    setSavingTheme(true);
-    try {
-      await onChangeChatTheme(nextTheme);
-      setThemeMenuOpen(false);
-    } finally {
-      setSavingTheme(false);
-    }
+    if (!onChangeChatTheme) return;
+    await onChangeChatTheme(nextTheme);
   };
 
   return (
@@ -1734,12 +1747,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           <div className="relative shrink-0">
             <button
               type="button"
-              onClick={() => setThemeMenuOpen((prev) => !prev)}
+              onClick={() => setThemeMenuOpen(true)}
               aria-label="Sohbet temasını kişiselleştir"
               aria-expanded={themeMenuOpen}
               title="Sohbet Teması"
               className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                themeMenuOpen || activeChatTheme !== 'default'
+                themeMenuOpen || hasCustomChatTheme
                   ? 'border-[#0066FF]/60 bg-blue-50 dark:bg-blue-950/50 text-[#0066FF] dark:text-sky-300'
                   : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
               }`}
@@ -1747,59 +1760,35 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <Palette className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden sm:inline">Tema</span>
             </button>
-
-            {themeMenuOpen && (
-              <div
-                role="dialog"
-                aria-label="Sohbet teması seçimi"
-                className="absolute right-0 top-12 z-40 w-60 rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 shadow-xl p-3 space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-gray-900 dark:text-white">
-                    Sohbet Teması
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setThemeMenuOpen(false)}
-                    aria-label="Tema menüsünü kapat"
-                    className="w-6 h-6 rounded-lg flex items-center justify-center text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <div className="space-y-1">
-                  {CHAT_THEME_OPTIONS.map((option) => {
-                    const selected = activeChatTheme === option.key;
-                    return (
-                      <button
-                        key={option.key}
-                        type="button"
-                        disabled={savingTheme}
-                        onClick={() => void handleSelectChatTheme(option.key)}
-                        className={`w-full min-h-[38px] px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-xs font-semibold transition-colors cursor-pointer ${
-                          selected
-                            ? 'bg-blue-50 dark:bg-blue-950/60 text-[#0066FF] dark:text-sky-300 ring-1 ring-[#0066FF]/40'
-                            : 'hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-700 dark:text-gray-200'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5 min-w-0">
-                          <span
-                            aria-hidden="true"
-                            className={`w-4 h-4 rounded-full shrink-0 border border-black/10 dark:border-white/15 ${option.swatchClass}`}
-                          />
-                          <span className="truncate">{option.label}</span>
-                        </span>
-                        {selected && <Check className="w-3.5 h-3.5 shrink-0" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </div>
         )}
       </header>
+
+      {/* Message Viewport Wrapper (keeps custom wallpaper fixed behind scrolling messages) */}
+      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+        {activeChatWallpaper && activeChatWallpaperUrl && (
+          <>
+            <img
+              src={activeChatWallpaperUrl}
+              alt=""
+              aria-hidden="true"
+              draggable={false}
+              decoding="async"
+              onError={onWallpaperLoadError}
+              className="pointer-events-none absolute inset-0 z-0 w-full h-full object-cover select-none"
+              style={{
+                objectPosition: `${activeChatWallpaper.settings.posX}% ${activeChatWallpaper.settings.posY}%`,
+              }}
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-0"
+              style={{
+                backgroundColor: `rgba(6, 12, 24, ${activeChatWallpaper.settings.dim / 100})`,
+              }}
+            />
+          </>
+        )}
 
       {/* Scrollable Message Viewport */}
       <div
@@ -1814,7 +1803,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             closeMessageMenu();
           }
         }}
-        className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden talko-scroll px-3 sm:px-5 py-4 flex flex-col"
+        className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden talko-scroll px-3 sm:px-5 py-4 flex flex-col"
       >
         {copiedNotice && (
           <div
@@ -2437,6 +2426,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </>
           )}
         </div>
+      </div>
       </div>
 
       {/* Classic Talko Auto-Expanding Composer with Emoji & Media Picker */}
@@ -3112,6 +3102,30 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {onChangeChatTheme && (
+        <ChatThemeModal
+          open={themeMenuOpen}
+          chatTitle={resolvedTitle}
+          activeChatTheme={activeChatTheme}
+          activeWallpaper={activeChatWallpaper}
+          activeWallpaperUrl={activeChatWallpaperUrl}
+          onClose={() => setThemeMenuOpen(false)}
+          onSelectColorTheme={handleSelectChatTheme}
+          onSaveWallpaper={
+            onSaveChatWallpaper ??
+            (async () => 'Fotoğraf arka planı şu anda kullanılamıyor.')
+          }
+          onUpdateWallpaperSettings={
+            onUpdateWallpaperSettings ??
+            (async () => 'Arka plan ayarları şu anda güncellenemiyor.')
+          }
+          onRemoveWallpaper={
+            onRemoveChatWallpaper ??
+            (async () => 'Arka plan fotoğrafı şu anda kaldırılamıyor.')
+          }
+        />
       )}
     </div>
   );

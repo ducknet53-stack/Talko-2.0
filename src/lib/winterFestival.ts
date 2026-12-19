@@ -2,7 +2,7 @@ import winterHeroImg from '../assets/images/winter_festival_hero_1797271792943.j
 import snowyFrameImg from '../assets/images/cosmetic_snowy_frame_1797271792789.jpg';
 import snowmanBadgeImg from '../assets/images/cosmetic_snowman_badge_1797271792422.jpg';
 import iceCrystalEffectImg from '../assets/images/cosmetic_ice_crystal_effect_1797271792814.jpg';
-import legendaryWinterProfileImg from '../assets/images/cosmetic_legendary_winter_1797271793587.jpg';
+import legendaryWinterProfileImg from '../assets/images/legendary_winter_festival_town.jpg';
 import type {
   AnnouncementFailureItem,
   AnnouncementProgress,
@@ -87,11 +87,12 @@ export const WINTER_COSMETICS_CATALOG: Record<
     slot: 'profile_theme',
     slotLabel: 'Profil Görünümü',
     name: 'Efsanevi Kış Profili',
-    description: 'Profil üst kapağında kuzey ışıkları temalı özel kış görünümü.',
+    description:
+      'Profil kapağında ışıklı karlı festival kasabası ve buz mimarisi temalı efsanevi görünüm.',
     imageUrl: legendaryWinterProfileImg,
     defaultPoints: 350,
     accentClass:
-      'from-emerald-400/20 via-cyan-500/20 to-violet-500/25 border-emerald-300/65 dark:border-cyan-500/50',
+      'from-amber-400/18 via-sky-500/22 to-indigo-600/25 border-sky-300/65 dark:border-sky-400/50',
   },
 };
 
@@ -183,6 +184,13 @@ export function getChatThemeOption(
   return (
     CHAT_THEME_OPTIONS.find((item) => item.key === key) ??
     CHAT_THEME_OPTIONS[0]
+  );
+}
+
+export function isValidChatThemeKey(value: unknown): value is ChatThemeKey {
+  return (
+    typeof value === 'string' &&
+    CHAT_THEME_OPTIONS.some((item) => item.key === value)
   );
 }
 

@@ -414,52 +414,118 @@
 /* ❄️ Winter Festival Cosmetic Treatments (GPU-composited transform/opacity) */
 @keyframes talko-ice-orbit {
   0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes talko-ice-orbit-reverse {
+  0% {
+    transform: rotate(360deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes talko-ice-halo-pulse {
+  0%,
+  100% {
     transform: rotate(0deg) scale(1);
-    opacity: 0.78;
+    opacity: 0.72;
   }
   50% {
     transform: rotate(180deg) scale(1.04);
-    opacity: 1;
+    opacity: 0.96;
   }
+}
+
+@keyframes talko-crystal-twinkle {
+  0%,
   100% {
-    transform: rotate(360deg) scale(1);
-    opacity: 0.78;
+    transform: scale(0.88);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 1;
   }
 }
 
 @keyframes talko-aurora-shimmer {
   0%,
   100% {
-    transform: translateX(-8%) scale(1.02);
-    opacity: 0.55;
+    transform: translateX(-6%) scale(1.02);
+    opacity: 0.28;
   }
   50% {
-    transform: translateX(8%) scale(1.06);
+    transform: translateX(6%) scale(1.05);
+    opacity: 0.52;
+  }
+}
+
+@keyframes talko-cover-snow-drift {
+  0% {
+    transform: translate3d(0, -10px, 0);
+    opacity: 0;
+  }
+  14% {
     opacity: 0.85;
+  }
+  85% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(14px, 132px, 0);
+    opacity: 0;
   }
 }
 
 .talko-cosmetic-snowy-frame {
   box-shadow:
-    0 0 0 2.5px rgba(224, 242, 254, 0.95),
-    0 0 0 4.5px rgba(56, 189, 248, 0.45),
-    0 4px 12px rgba(14, 165, 233, 0.28);
+    0 0 0 1.5px rgba(240, 249, 255, 0.95),
+    0 0 0 3.5px rgba(125, 211, 252, 0.55),
+    0 4px 14px rgba(14, 165, 233, 0.32);
 }
 
 .dark .talko-cosmetic-snowy-frame {
   box-shadow:
-    0 0 0 2.5px rgba(186, 230, 253, 0.92),
-    0 0 0 4.5px rgba(56, 189, 248, 0.5),
-    0 4px 14px rgba(2, 132, 199, 0.42);
+    0 0 0 1.5px rgba(224, 242, 254, 0.92),
+    0 0 0 3.5px rgba(56, 189, 248, 0.58),
+    0 4px 16px rgba(2, 132, 199, 0.48);
 }
 
 .talko-cosmetic-ice-aura {
-  animation: talko-ice-orbit 7s linear infinite;
+  animation: talko-ice-halo-pulse 11s linear infinite;
+  will-change: transform, opacity;
+}
+
+.talko-cosmetic-ice-ring-orbit {
+  animation: talko-ice-orbit 26s linear infinite;
+  will-change: transform;
+}
+
+.talko-cosmetic-ice-ring-reverse {
+  animation: talko-ice-orbit-reverse 32s linear infinite;
+  will-change: transform;
+}
+
+.talko-cosmetic-twinkle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: talko-crystal-twinkle 3.2s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
 .talko-cosmetic-legendary-aurora {
-  animation: talko-aurora-shimmer 6.5s ease-in-out infinite;
+  animation: talko-aurora-shimmer 8.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.talko-cover-snowflake {
+  animation: talko-cover-snow-drift linear infinite;
   will-change: transform, opacity;
 }
 

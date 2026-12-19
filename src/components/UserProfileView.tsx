@@ -1,12 +1,7 @@
 import React from 'react';
 import { ArrowLeft, MessageSquarePlus } from 'lucide-react';
 import type { UserDirectoryItem } from '../types/talko';
-import { UserAvatar } from './UserAvatar';
-import {
-  CosmeticAvatarFrame,
-  CosmeticProfileBadge,
-  CosmeticProfileCover,
-} from './WinterCosmeticDecor';
+import { TalkoProfileShowcase } from './TalkoProfileShowcase';
 
 interface UserProfileViewProps {
   user: UserDirectoryItem | null;
@@ -46,46 +41,25 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
       <div className="flex-1 min-h-0 overflow-y-auto talko-scroll px-4 sm:px-6 py-6">
         <div className="max-w-lg mx-auto space-y-4">
           <article className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 overflow-hidden shadow-xs">
-            <CosmeticProfileCover
-              profileTheme={user?.equippedProfileTheme}
-              heightClass="h-24"
-            />
-
-            <div className="px-5 pb-6">
-              <div className="-mt-12 mb-4">
-                <CosmeticAvatarFrame
-                  size="2xl"
-                  avatarFrame={user?.equippedAvatarFrame}
-                  avatarEffect={user?.equippedAvatarEffect}
-                  innerClassName="bg-blue-100 dark:bg-gray-800 border-4 border-white dark:border-gray-900 text-[#0066FF] dark:text-blue-400 shadow-sm"
-                >
-                  <UserAvatar
-                    src={user?.avatarUrl}
-                    alt={displayName}
-                    iconClassName="w-10 h-10"
-                    iconStrokeWidth={1.75}
-                  />
-                </CosmeticAvatarFrame>
-              </div>
-
-              <div className="space-y-1 min-w-0">
-                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                  <h3 className="font-display text-xl font-bold text-gray-900 dark:text-white break-words [overflow-wrap:anywhere]">
-                    {displayName}
-                  </h3>
-                  <CosmeticProfileBadge
-                    profileBadge={user?.equippedProfileBadge}
-                    size="md"
-                  />
-                </div>
-                <p className="text-sm font-medium text-[#0066FF] dark:text-blue-400 break-words [overflow-wrap:anywhere]">
-                  @{username}
-                </p>
-                <p className="text-sm text-gray-600 dark:text-gray-400 pt-2 leading-relaxed break-words [overflow-wrap:anywhere]">
-                  {about}
-                </p>
-              </div>
-
+            <TalkoProfileShowcase
+              variant="card"
+              displayName={displayName}
+              username={username}
+              about={about}
+              avatarUrl={user?.avatarUrl}
+              isOfficial={Boolean(
+                user?.isOfficial || user?.accountType === 'official'
+              )}
+              isVerified={user?.isVerified}
+              role={user?.role ?? null}
+              showPresence={false}
+              cosmetics={{
+                avatarFrame: user?.equippedAvatarFrame ?? null,
+                profileBadge: user?.equippedProfileBadge ?? null,
+                avatarEffect: user?.equippedAvatarEffect ?? null,
+                profileTheme: user?.equippedProfileTheme ?? null,
+              }}
+            >
               <div className="pt-5">
                 <button
                   type="button"
@@ -96,7 +70,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                   <span>Sohbet Başlat</span>
                 </button>
               </div>
-            </div>
+            </TalkoProfileShowcase>
           </article>
         </div>
       </div>

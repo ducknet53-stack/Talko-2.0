@@ -50,6 +50,7 @@ import {
 
 interface OfficialFestivalManagerProps {
   ownProfile: ProfileRecord | null;
+  userEmail?: string | null;
   verifiedBadgeUrl?: string | null;
   totalEligibleRecipients: number;
   onFestivalChanged?: () => Promise<void> | void;
@@ -93,6 +94,7 @@ export const OfficialFestivalManager: React.FC<
   OfficialFestivalManagerProps
 > = ({
   ownProfile,
+  userEmail = null,
   verifiedBadgeUrl = null,
   totalEligibleRecipients,
   onFestivalChanged,
@@ -1418,6 +1420,7 @@ export const OfficialFestivalManager: React.FC<
           })) ?? []
         }
         profile={ownProfile}
+        userEmail={userEmail}
         verifiedBadgeUrl={verifiedBadgeUrl}
         isDraftPreview={selectedEvent?.status === 'draft'}
         onSelectReward={setPreviewReward}

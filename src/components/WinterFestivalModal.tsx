@@ -30,6 +30,7 @@ interface WinterFestivalModalProps {
   targetEventId?: string | null;
   initialState?: WinterFestivalUserState | null;
   ownProfile?: ProfileRecord | null;
+  userEmail?: string | null;
   verifiedBadgeUrl?: string | null;
   onClose: () => void;
   onStateUpdated?: (next: WinterFestivalUserState) => void;
@@ -72,6 +73,7 @@ export const WinterFestivalModal: React.FC<WinterFestivalModalProps> = ({
   targetEventId = null,
   initialState = null,
   ownProfile = null,
+  userEmail = null,
   verifiedBadgeUrl = null,
   onClose,
   onStateUpdated,
@@ -638,6 +640,7 @@ export const WinterFestivalModal: React.FC<WinterFestivalModalProps> = ({
             pointsRequired: r.pointsRequired,
           }))}
           profile={ownProfile}
+          userEmail={userEmail}
           verifiedBadgeUrl={verifiedBadgeUrl}
           isDraftPreview={false}
           onSelectReward={setPreviewReward}

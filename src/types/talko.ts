@@ -191,6 +191,22 @@ export type ChatThemeKey =
   | 'aurora_violet'
   | 'frost_amber';
 
+export interface ChatWallpaperSettings {
+  /** Karartma / arka plan koyuluk oranı (0 = orijinal, 80 = koyu) */
+  dim: number;
+  /** Yakınlaştırma oranı (1.0 - 3.0) */
+  zoom: number;
+  /** Yatay odak yüzdesi (0 - 100) */
+  posX: number;
+  /** Dikey odak yüzdesi (0 - 100) */
+  posY: number;
+}
+
+export interface ConversationWallpaper {
+  path: string;
+  settings: ChatWallpaperSettings;
+}
+
 export interface EquippedWinterCosmetics {
   avatarFrame: WinterCosmeticCode | null;
   profileBadge: WinterCosmeticCode | null;

@@ -52,14 +52,9 @@ import type {
   WinterCosmeticCode,
   WinterCosmeticSlot,
 } from '../types/talko';
-import { OfficialBadge } from './OfficialBadge';
+import { TalkoProfileShowcase } from './TalkoProfileShowcase';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
-import {
-  CosmeticAvatarFrame,
-  CosmeticProfileBadge,
-  CosmeticProfileCover,
-} from './WinterCosmeticDecor';
 import {
   WinterRewardPreviewModal,
   type WinterRewardPreviewItem,
@@ -504,37 +499,35 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
         </div>
 
         <div ref={modalBodyScrollRef} className="overflow-y-auto talko-scroll">
-          <CosmeticProfileCover
-            profileTheme={activeProfileTheme}
-            heightClass="h-24"
-          />
-          <div className="px-5 pb-5">
-            <div className="flex items-end justify-between gap-3 -mt-10 mb-3">
-              <div className="relative shrink-0">
-                <CosmeticAvatarFrame
-                  size="xl"
-                  avatarFrame={activeAvatarFrame}
-                  avatarEffect={activeAvatarEffect}
-                  innerClassName="bg-blue-100 dark:bg-gray-800 border-4 border-white dark:border-gray-900 text-[#0066FF] dark:text-blue-400 shadow-sm"
+          <TalkoProfileShowcase
+            variant="own"
+            displayName={shownName}
+            username={profile?.username ?? null}
+            email={userEmail}
+            about={profile?.about ?? null}
+            avatarUrl={profile?.avatar_url}
+            isOfficial={effectiveOfficial}
+            isVerified={isVerified ?? profile?.is_verified}
+            verifiedBadgeUrl={verifiedBadgeUrl}
+            role={userRole ?? profile?.role ?? null}
+            cosmetics={{
+              avatarFrame: activeAvatarFrame,
+              profileBadge: activeProfileBadge,
+              avatarEffect: activeAvatarEffect,
+              profileTheme: activeProfileTheme,
+            }}
+            avatarOverlay={
+              uploadingAvatar ? (
+                <div
+                  aria-label="Fotoğraf yükleniyor"
+                  className="absolute inset-0 bg-black/50 flex items-center justify-center text-white"
                 >
-                  <UserAvatar
-                    src={profile?.avatar_url}
-                    alt={shownName}
-                    iconClassName="w-9 h-9"
-                    iconStrokeWidth={1.75}
-                  />
-                  {uploadingAvatar && (
-                    <div
-                      aria-label="Fotoğraf yükleniyor"
-                      className="absolute inset-0 bg-black/50 flex items-center justify-center text-white"
-                    >
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                    </div>
-                  )}
-                </CosmeticAvatarFrame>
-              </div>
-
-              {profile && !editing && (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                </div>
+              ) : undefined
+            }
+            avatarRowRight={
+              profile && !editing ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -547,232 +540,184 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                   <Pencil className="w-3.5 h-3.5 text-[#0066FF] dark:text-blue-400" />
                   <span>Profili Düzenle</span>
                 </button>
-              )}
-            </div>
-
-            {/* Profile Photo Controls */}
-            {profile && (
-              <div className="mb-4 flex flex-wrap items-center gap-2">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept={ALLOWED_IMAGE_ACCEPT}
-                  onChange={(e) => void handleAvatarFileChange(e)}
-                  className="hidden"
-                  aria-label="Profil fotoğrafı seç"
-                />
-                <button
-                  type="button"
-                  disabled={uploadingAvatar}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/50 dark:hover:bg-blue-900/50 text-[#0066FF] dark:text-blue-300 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {uploadingAvatar ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Camera className="w-3.5 h-3.5" />
-                  )}
-                  <span>
-                    {profile.avatar_url
-                      ? 'Fotoğrafı Değiştir'
-                      : 'Fotoğraf Ekle'}
-                  </span>
-                </button>
-
-                {profile.avatar_url && (
-                  <button
-                    type="button"
-                    disabled={uploadingAvatar}
-                    onClick={() => void handleRemoveAvatar()}
-                    className="min-h-[38px] px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-900/40 bg-red-50/70 hover:bg-red-100 dark:bg-red-950/20 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Kaldır</span>
-                  </button>
-                )}
-
-                <span className="text-[11px] text-gray-400 dark:text-gray-500">
-                  JPG, PNG, WEBP • En fazla {MAX_IMAGE_SIZE_LABEL}
-                </span>
-              </div>
-            )}
-
-            {profileError && (
-              <div
-                role="alert"
-                className="mb-4 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-950/30 p-3 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300"
-              >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{profileError}</span>
-              </div>
-            )}
-
-            {formError && (
-              <div
-                role="alert"
-                className="mb-4 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3 flex items-start gap-2 text-xs text-red-700 dark:text-red-300"
-              >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{formError}</span>
-              </div>
-            )}
-
-            {formSuccess && (
-              <div
-                role="status"
-                className="mb-4 rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50 dark:bg-blue-950/30 p-3 flex items-start gap-2 text-xs text-[#0066FF] dark:text-blue-300"
-              >
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{formSuccess}</span>
-              </div>
-            )}
-
-            {editing ? (
-              <form onSubmit={handleSave} className="space-y-3.5 mb-5">
-                <div className="space-y-1">
-                  <label
-                    htmlFor="profile-display-name"
-                    className="block text-xs font-semibold text-gray-700 dark:text-gray-300"
-                  >
-                    Görünen Ad
-                  </label>
-                  <input
-                    id="profile-display-name"
-                    type="text"
-                    required
-                    maxLength={40}
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="Görünen adınız"
-                    className="w-full h-11 px-3.5 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:border-transparent outline-none transition-all"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label
-                    htmlFor="profile-username"
-                    className="block text-xs font-semibold text-gray-700 dark:text-gray-300"
-                  >
-                    Kullanıcı Adı
-                  </label>
-                  <div className="relative flex items-center">
-                    <span className="absolute left-3.5 text-sm font-medium text-gray-400 dark:text-gray-500">
-                      @
-                    </span>
+              ) : undefined
+            }
+            belowAvatarSlot={
+              <>
+                {/* Profile Photo Controls */}
+                {profile && (
+                  <div className="mb-4 flex flex-wrap items-center gap-2">
                     <input
-                      id="profile-username"
-                      type="text"
-                      required
-                      maxLength={24}
-                      disabled={effectiveOfficial}
-                      value={username}
-                      onChange={(e) => setUsername(e.target.value)}
-                      placeholder="kullanici_adi"
-                      className="w-full h-11 pl-8 pr-3.5 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:border-transparent outline-none transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+                      ref={fileInputRef}
+                      type="file"
+                      accept={ALLOWED_IMAGE_ACCEPT}
+                      onChange={(e) => void handleAvatarFileChange(e)}
+                      className="hidden"
+                      aria-label="Profil fotoğrafı seç"
                     />
-                  </div>
-                  {effectiveOfficial && (
-                    <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                      Resmî hesap kullanıcı adı (@talko) değiştirilemez.
-                    </p>
-                  )}
-                </div>
-
-                <div className="space-y-1">
-                  <label
-                    htmlFor="profile-about"
-                    className="block text-xs font-semibold text-gray-700 dark:text-gray-300"
-                  >
-                    Hakkımda
-                  </label>
-                  <textarea
-                    id="profile-about"
-                    rows={2}
-                    maxLength={160}
-                    value={about}
-                    onChange={(e) => setAbout(e.target.value)}
-                    placeholder="Kendinizden kısaca bahsedin..."
-                    className="w-full px-3.5 py-2 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:border-transparent outline-none transition-all resize-none"
-                  />
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-1">
-                  {profile && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setEditing(false);
-                        setFormError(null);
-                      }}
-                      className="min-h-[42px] px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-semibold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 cursor-pointer"
+                      disabled={uploadingAvatar}
+                      onClick={() => fileInputRef.current?.click()}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/50 dark:hover:bg-blue-900/50 text-[#0066FF] dark:text-blue-300 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      İptal
+                      {uploadingAvatar ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Camera className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {profile.avatar_url
+                          ? 'Fotoğrafı Değiştir'
+                          : 'Fotoğraf Ekle'}
+                      </span>
                     </button>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+
+                    {profile.avatar_url && (
+                      <button
+                        type="button"
+                        disabled={uploadingAvatar}
+                        onClick={() => void handleRemoveAvatar()}
+                        className="min-h-[38px] px-3 py-1.5 rounded-xl border border-red-200 dark:border-red-900/40 bg-red-50/70 hover:bg-red-100 dark:bg-red-950/20 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Kaldır</span>
+                      </button>
+                    )}
+
+                    <span className="text-[11px] text-gray-400 dark:text-gray-500">
+                      JPG, PNG, WEBP • En fazla {MAX_IMAGE_SIZE_LABEL}
+                    </span>
+                  </div>
+                )}
+
+                {profileError && (
+                  <div
+                    role="alert"
+                    className="mb-4 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-950/30 p-3 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-300"
                   >
-                    {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    <span>Kaydet</span>
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <div className="space-y-1 min-w-0 mb-5">
-                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                  <p className="font-display text-lg font-bold text-gray-900 dark:text-white break-words [overflow-wrap:anywhere]">
-                    {shownName}
-                  </p>
-                  {effectiveOfficial ? (
-                    <OfficialBadge isOfficial size="md" />
-                  ) : (
-                    <VerifiedBadge
-                      isVerified={isVerified ?? profile?.is_verified}
-                      badgeUrl={verifiedBadgeUrl}
-                      size="md"
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{profileError}</span>
+                  </div>
+                )}
+
+                {formError && (
+                  <div
+                    role="alert"
+                    className="mb-4 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3 flex items-start gap-2 text-xs text-red-700 dark:text-red-300"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{formError}</span>
+                  </div>
+                )}
+
+                {formSuccess && (
+                  <div
+                    role="status"
+                    className="mb-4 rounded-xl border border-blue-200 dark:border-blue-900/50 bg-blue-50 dark:bg-blue-950/30 p-3 flex items-start gap-2 text-xs text-[#0066FF] dark:text-blue-300"
+                  >
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{formSuccess}</span>
+                  </div>
+                )}
+              </>
+            }
+            identityOverride={
+              editing ? (
+                <form onSubmit={handleSave} className="space-y-3.5 mb-5">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="profile-display-name"
+                      className="block text-xs font-semibold text-gray-700 dark:text-gray-300"
+                    >
+                      Görünen Ad
+                    </label>
+                    <input
+                      id="profile-display-name"
+                      type="text"
+                      required
+                      maxLength={40}
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Görünen adınız"
+                      className="w-full h-11 px-3.5 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:border-transparent outline-none transition-all"
                     />
-                  )}
-                  <CosmeticProfileBadge
-                    profileBadge={activeProfileBadge}
-                    size="md"
-                  />
-                  {(userRole ?? profile?.role) === 'admin' && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-900 text-white dark:bg-blue-600">
-                      <ShieldCheck className="w-3 h-3" />
-                      Yönetici
-                    </span>
-                  )}
-                  {(userRole ?? profile?.role) === 'moderator' && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-100 text-[#0066FF] dark:bg-blue-950/60 dark:text-blue-300">
-                      <Shield className="w-3 h-3" />
-                      Moderatör
-                    </span>
-                  )}
-                </div>
-                {effectiveOfficial && (
-                  <p className="text-xs font-semibold text-[#0066FF] dark:text-blue-400">
-                    Resmî Hesap
-                  </p>
-                )}
-                {shownUsername && (
-                  <p className="text-sm font-medium text-[#0066FF] dark:text-blue-400 break-words [overflow-wrap:anywhere]">
-                    {shownUsername}
-                  </p>
-                )}
-                {userEmail && (
-                  <p className="text-xs text-gray-500 dark:text-gray-400 break-words [overflow-wrap:anywhere]">
-                    {userEmail}
-                  </p>
-                )}
-                {profile?.about && (
-                  <p className="text-xs text-gray-600 dark:text-gray-300 pt-1.5 leading-relaxed break-words [overflow-wrap:anywhere]">
-                    {profile.about}
-                  </p>
-                )}
-              </div>
-            )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="profile-username"
+                      className="block text-xs font-semibold text-gray-700 dark:text-gray-300"
+                    >
+                      Kullanıcı Adı
+                    </label>
+                    <div className="relative flex items-center">
+                      <span className="absolute left-3.5 text-sm font-medium text-gray-400 dark:text-gray-500">
+                        @
+                      </span>
+                      <input
+                        id="profile-username"
+                        type="text"
+                        required
+                        maxLength={24}
+                        disabled={effectiveOfficial}
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        placeholder="kullanici_adi"
+                        className="w-full h-11 pl-8 pr-3.5 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:border-transparent outline-none transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+                      />
+                    </div>
+                    {effectiveOfficial && (
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                        Resmî hesap kullanıcı adı (@talko) değiştirilemez.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="profile-about"
+                      className="block text-xs font-semibold text-gray-700 dark:text-gray-300"
+                    >
+                      Hakkımda
+                    </label>
+                    <textarea
+                      id="profile-about"
+                      rows={2}
+                      maxLength={160}
+                      value={about}
+                      onChange={(e) => setAbout(e.target.value)}
+                      placeholder="Kendinizden kısaca bahsedin..."
+                      className="w-full px-3.5 py-2 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:border-transparent outline-none transition-all resize-none"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    {profile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditing(false);
+                          setFormError(null);
+                        }}
+                        className="min-h-[42px] px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-semibold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 cursor-pointer"
+                      >
+                        İptal
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="min-h-[42px] px-5 py-2 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>Kaydet</span>
+                    </button>
+                  </div>
+                </form>
+              ) : undefined
+            }
+          >
 
             {canSendAnnouncements && onOpenAnnouncementPanel && (
               <div className="pb-4 mb-4 border-b border-gray-100 dark:border-gray-800">
@@ -1363,7 +1308,7 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                 <span>Çıkış Yap</span>
               </button>
             </div>
-          </div>
+          </TalkoProfileShowcase>
         </div>
       </div>
 
@@ -1383,6 +1328,7 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
           })
           .filter((x): x is WinterRewardPreviewItem => Boolean(x))}
         profile={profile}
+        userEmail={userEmail}
         verifiedBadgeUrl={verifiedBadgeUrl}
         isDraftPreview={false}
         onSelectReward={setPreviewCosmetic}

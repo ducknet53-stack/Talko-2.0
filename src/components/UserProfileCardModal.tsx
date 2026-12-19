@@ -3,22 +3,15 @@ import {
   AlertCircle,
   Loader2,
   MessageSquarePlus,
-  Shield,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { formatLastSeenStatus } from '../lib/presence';
 import { fetchProfileById } from '../lib/profiles';
 import type { UserDirectoryItem } from '../types/talko';
-import { OfficialBadge } from './OfficialBadge';
-import { PresenceDot } from './PresenceDot';
-import { UserAvatar } from './UserAvatar';
-import { VerifiedBadge } from './VerifiedBadge';
 import {
-  CosmeticAvatarFrame,
-  CosmeticProfileBadge,
-  CosmeticProfileCover,
-} from './WinterCosmeticDecor';
+  formatTalkoJoinedDate,
+  TalkoProfileShowcase,
+} from './TalkoProfileShowcase';
 
 interface UserProfileCardModalProps {
   open: boolean;
@@ -29,17 +22,6 @@ interface UserProfileCardModalProps {
   onOpenDirectChat: (user: UserDirectoryItem) => void;
   onProfileRefreshed?: (user: UserDirectoryItem) => void;
   onProfileUnavailable?: (userId: string) => void;
-}
-
-function formatJoinedDate(isoDate?: string | null): string | null {
-  if (!isoDate) return null;
-  const parsed = new Date(isoDate);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toLocaleDateString('tr-TR', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
 }
 
 export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
@@ -140,7 +122,7 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
   const trimmedDisplayName = liveUser.displayName?.trim() || '';
   const trimmedUsername = liveUser.username?.trim() || '';
   const trimmedAbout = liveUser.about?.trim() || '';
-  const joinedDateLabel = formatJoinedDate(liveUser.createdAt);
+  const joinedDateLabel = formatTalkoJoinedDate(liveUser.createdAt);
   const statusInfo = formatLastSeenStatus({
     isOnline,
     lastSeenAt: liveUser.lastSeenAt,
@@ -188,132 +170,39 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
 
         {/* Scrollable Card Body */}
         <div className="overflow-y-auto talko-scroll">
-          <CosmeticProfileCover
-            profileTheme={liveUser.equippedProfileTheme}
-            heightClass="h-24"
-          />
-
-          <div className="px-5 pb-6">
-            <div className="-mt-12 mb-4">
-              <div className="relative inline-block">
-                <CosmeticAvatarFrame
-                  size="2xl"
-                  avatarFrame={liveUser.equippedAvatarFrame}
-                  avatarEffect={liveUser.equippedAvatarEffect}
-                  innerClassName="bg-blue-100 dark:bg-gray-800 border-4 border-white dark:border-gray-900 text-[#0066FF] dark:text-blue-400 shadow-sm"
+          <TalkoProfileShowcase
+            variant="card"
+            displayName={trimmedDisplayName || trimmedUsername || 'Kullanıcı'}
+            showDisplayName={Boolean(trimmedDisplayName)}
+            username={trimmedUsername}
+            about={trimmedAbout}
+            avatarUrl={liveUser.avatarUrl}
+            isOfficial={isOfficial}
+            isVerified={liveUser.isVerified}
+            verifiedBadgeUrl={verifiedBadgeUrl}
+            role={liveUser.role ?? null}
+            cosmetics={{
+              avatarFrame: liveUser.equippedAvatarFrame ?? null,
+              profileBadge: liveUser.equippedProfileBadge ?? null,
+              avatarEffect: liveUser.equippedAvatarEffect ?? null,
+              profileTheme: liveUser.equippedProfileTheme ?? null,
+            }}
+            isOnline={statusInfo.isOnline}
+            statusLabel={statusInfo.label}
+            joinedDateLabel={joinedDateLabel}
+            showPresence
+            belowAvatarSlot={
+              fetchError && !trimmedDisplayName ? (
+                <div
+                  role="alert"
+                  className="mb-4 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3 flex items-start gap-2 text-xs text-red-700 dark:text-red-300"
                 >
-                  <UserAvatar
-                    src={liveUser.avatarUrl}
-                    alt={trimmedDisplayName || trimmedUsername || 'Kullanıcı'}
-                    iconClassName="w-10 h-10"
-                    iconStrokeWidth={1.75}
-                  />
-                </CosmeticAvatarFrame>
-                {!isOfficial && (
-                  <PresenceDot
-                    isOnline={statusInfo.isOnline}
-                    size="lg"
-                    className="absolute bottom-0.5 right-0.5 z-10"
-                  />
-                )}
-              </div>
-            </div>
-
-            {fetchError && !trimmedDisplayName && (
-              <div
-                role="alert"
-                className="mb-4 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3 flex items-start gap-2 text-xs text-red-700 dark:text-red-300"
-              >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{fetchError}</span>
-              </div>
-            )}
-
-            <div className="space-y-1.5 min-w-0">
-              {trimmedDisplayName && (
-                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                  <h3 className="font-display text-xl font-bold text-gray-900 dark:text-white break-words [overflow-wrap:anywhere]">
-                    {trimmedDisplayName}
-                  </h3>
-                  {isOfficial ? (
-                    <OfficialBadge isOfficial size="md" />
-                  ) : (
-                    <VerifiedBadge
-                      isVerified={liveUser.isVerified}
-                      badgeUrl={verifiedBadgeUrl}
-                      size="md"
-                    />
-                  )}
-                  <CosmeticProfileBadge
-                    profileBadge={liveUser.equippedProfileBadge}
-                    size="md"
-                  />
-                  {liveUser.role === 'admin' && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-900 text-white dark:bg-blue-600">
-                      <ShieldCheck className="w-3 h-3" />
-                      Yönetici
-                    </span>
-                  )}
-                  {liveUser.role === 'moderator' && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-100 text-[#0066FF] dark:bg-blue-950/60 dark:text-blue-300">
-                      <Shield className="w-3 h-3" />
-                      Moderatör
-                    </span>
-                  )}
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{fetchError}</span>
                 </div>
-              )}
-
-              {trimmedUsername && (
-                <p className="text-sm font-medium text-[#0066FF] dark:text-blue-400 break-words [overflow-wrap:anywhere]">
-                  @{trimmedUsername}
-                </p>
-              )}
-
-              {isOfficial ? (
-                <div className="pt-0.5">
-                  <p className="text-xs font-semibold text-[#0066FF] dark:text-blue-400 inline-flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                    <span>Resmî Hesap</span>
-                  </p>
-                </div>
-              ) : (
-                <p
-                  className={`text-xs font-medium inline-flex items-center gap-1.5 ${
-                    statusInfo.isOnline
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-gray-500 dark:text-gray-400'
-                  }`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      statusInfo.isOnline
-                        ? 'bg-emerald-500'
-                        : 'bg-gray-400 dark:bg-gray-500'
-                    }`}
-                  />
-                  <span>{statusInfo.label}</span>
-                </p>
-              )}
-
-              {joinedDateLabel && (
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  Talko’ya katıldı: {joinedDateLabel}
-                </p>
-              )}
-
-              {trimmedAbout && (
-                <div className="pt-3 mt-3 border-t border-gray-100 dark:border-gray-800 space-y-1">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
-                    Biyografi
-                  </p>
-                  <p className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                    {trimmedAbout}
-                  </p>
-                </div>
-              )}
-            </div>
-
+              ) : undefined
+            }
+          >
             {unavailable && (
               <div
                 role="alert"
@@ -346,7 +235,7 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
                 Kapat
               </button>
             </div>
-          </div>
+          </TalkoProfileShowcase>
         </div>
       </div>
     </div>
