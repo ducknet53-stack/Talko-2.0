@@ -66,8 +66,10 @@ import {
   MessageReadersModal,
   type MessageReaderEntry,
 } from './MessageReadersModal';
+import { useMuseUserId } from '../contexts/MuseIdentityContext';
 import { AvatarWithPresence } from './AvatarWithPresence';
 import { FormattedAnnouncementText } from './FormattedAnnouncementText';
+import { MuseAnimatedAvatar } from './MuseAnimatedAvatar';
 import { OfficialBadge } from './OfficialBadge';
 import { SnowSurpriseGiftCard } from './SnowSurpriseGiftCard';
 import { TalkoLogo } from './TalkoLogo';
@@ -108,6 +110,7 @@ interface ChatWorkspaceProps {
   hasTarget: boolean;
   currentUserId?: string;
   targetKey?: string | null;
+  targetUserId?: string | null;
   targetTitle?: string;
   targetSubtitle?: string;
   targetAvatarUrl?: string | null;
@@ -513,6 +516,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   hasTarget,
   currentUserId,
   targetKey = null,
+  targetUserId = null,
   targetTitle,
   targetSubtitle,
   targetAvatarUrl,
@@ -984,8 +988,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     adjustTextareaHeight();
   }, [draft, adjustTextareaHeight]);
 
+  const museUserId = useMuseUserId();
   const visibleTypingUsers =
     targetIsBanned || isOfficialReadOnly ? [] : typingUsers;
+  const isMuseDmTyping = Boolean(
+    mode === 'chat' &&
+      !targetIsBanned &&
+      museUserId &&
+      targetUserId &&
+      targetUserId === museUserId &&
+      visibleTypingUsers.some((u) => u.id === museUserId)
+  );
   const typingBubbleSignature = visibleTypingUsers
     .map((u) => u.id)
     .join(',');
@@ -1583,7 +1596,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 src={targetAvatarUrl}
                 alt={resolvedTitle}
                 size="sm"
+                userId={mode === 'chat' ? targetUserId : null}
                 isGroup={mode === 'group'}
+                isMuseTyping={isMuseDmTyping}
                 avatarFrame={
                   mode === 'chat' && !targetIsBanned
                     ? targetCosmetics?.avatarFrame
@@ -1651,7 +1666,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 src={targetAvatarUrl}
                 alt={resolvedTitle}
                 size="sm"
+                userId={mode === 'chat' ? targetUserId : null}
                 isGroup={mode === 'group'}
+                isMuseTyping={isMuseDmTyping}
                 avatarFrame={
                   mode === 'chat' && !targetIsBanned
                     ? targetCosmetics?.avatarFrame
@@ -1991,6 +2008,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             <UserAvatar
                               src={groupSender?.avatarUrl}
                               alt={senderLabel}
+                              userId={groupSender?.id ?? null}
                               iconClassName="w-3.5 h-3.5"
                             />
                           </CosmeticAvatarFrame>
@@ -2378,11 +2396,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             <UserAvatar
                               src={participant?.avatarUrl}
                               alt={typer.displayName}
+                              userId={typer.id}
                               iconClassName="w-3.5 h-3.5"
                             />
                           </div>
                         );
                       })}
+                    </div>
+                  )}
+
+                  {isMuseDmTyping && (
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl overflow-hidden shrink-0 shadow-sm bg-black">
+                      <MuseAnimatedAvatar
+                        variant="typing"
+                        alt={`${resolvedTitle} yazıyor`}
+                        frameStyle="card"
+                      />
                     </div>
                   )}
 

@@ -202,6 +202,7 @@ export const WinterRewardPreviewModal: React.FC<
               email={userEmail}
               about={profile?.about ?? null}
               avatarUrl={profile?.avatar_url}
+              userId={profile?.id}
               isOfficial={isOfficial}
               isVerified={profile?.is_verified}
               verifiedBadgeUrl={verifiedBadgeUrl}

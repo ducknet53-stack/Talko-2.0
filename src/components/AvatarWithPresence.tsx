@@ -10,7 +10,9 @@ interface AvatarWithPresenceProps {
   src?: string | null;
   alt: string;
   size: AvatarWithPresenceSize;
+  userId?: string | null;
   isGroup?: boolean;
+  isMuseTyping?: boolean;
   avatarFrame?: WinterCosmeticCode | string | null;
   avatarEffect?: WinterCosmeticCode | string | null;
   showPresence?: boolean;
@@ -49,7 +51,9 @@ export const AvatarWithPresence: React.FC<AvatarWithPresenceProps> = ({
   src,
   alt,
   size,
+  userId = null,
   isGroup = false,
+  isMuseTyping = false,
   avatarFrame,
   avatarEffect,
   showPresence = false,
@@ -72,7 +76,9 @@ export const AvatarWithPresence: React.FC<AvatarWithPresenceProps> = ({
         <UserAvatar
           src={src}
           alt={alt}
+          userId={userId}
           isGroup={isGroup}
+          isMuseTyping={isMuseTyping}
           iconClassName={iconClassName}
           iconStrokeWidth={iconStrokeWidth}
         />

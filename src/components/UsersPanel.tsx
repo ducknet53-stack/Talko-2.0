@@ -156,6 +156,7 @@ export const UsersPanel: React.FC<UsersPanelProps> = React.memo(
                 <UserAvatar
                   src={ownProfile?.avatar_url}
                   alt={ownProfile?.display_name || 'Profilim'}
+                  userId={ownProfile?.id}
                   iconClassName="w-5 h-5"
                 />
               </CosmeticAvatarFrame>
@@ -231,6 +232,7 @@ export const UsersPanel: React.FC<UsersPanelProps> = React.memo(
                       src={user.avatarUrl}
                       alt={user.displayName}
                       size="md"
+                      userId={user.id}
                       avatarFrame={user.equippedAvatarFrame}
                       avatarEffect={user.equippedAvatarEffect}
                       showPresence={!isOfficial}

@@ -553,6 +553,7 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
                               <UserAvatar
                                 src={user.avatarUrl}
                                 alt={user.displayName}
+                                userId={user.id}
                                 iconClassName="w-4 h-4"
                               />
                             </div>
@@ -637,6 +638,7 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
                               <UserAvatar
                                 src={member.avatarUrl}
                                 alt={member.displayName}
+                                userId={member.id}
                                 iconClassName="w-5 h-5"
                               />
                             </div>
@@ -687,6 +689,7 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
                               <UserAvatar
                                 src={member.avatarUrl}
                                 alt={member.displayName}
+                                userId={member.id}
                                 iconClassName="w-5 h-5"
                               />
                             </div>

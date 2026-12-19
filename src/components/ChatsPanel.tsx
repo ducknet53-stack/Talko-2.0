@@ -32,6 +32,7 @@ import {
 interface ChatsPanelProps {
   chats: ChatSummary[];
   selectedChatId?: string | null;
+  museTypingChatId?: string | null;
   onlineUserIds?: Set<string>;
   loading?: boolean;
   error?: string | null;
@@ -56,6 +57,7 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
   ({
     chats,
     selectedChatId,
+    museTypingChatId = null,
     onlineUserIds,
     loading = false,
     error = null,
@@ -182,6 +184,7 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                 <UserAvatar
                   src={ownProfile?.avatar_url}
                   alt={ownProfile?.display_name || 'Profilim'}
+                  userId={ownProfile?.id}
                   iconClassName="w-5 h-5"
                 />
               </CosmeticAvatarFrame>
@@ -253,6 +256,11 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
               )}
               {filteredChats.map((chat) => {
                 const isSelected = selectedChatId === chat.id;
+                const isMuseTyping =
+                  !chat.isGroup &&
+                  Boolean(chat.otherUserId) &&
+                  !chat.otherIsBanned &&
+                  chat.id === museTypingChatId;
                 const otherCosmetics =
                   !chat.isGroup && chat.otherUserId && !chat.otherIsBanned
                     ? usersById?.[chat.otherUserId]
@@ -272,7 +280,9 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                       src={chat.avatarUrl}
                       alt={chat.displayName}
                       size="lg"
+                      userId={!chat.isGroup ? chat.otherUserId : null}
                       isGroup={chat.isGroup}
+                      isMuseTyping={isMuseTyping}
                       avatarFrame={otherCosmetics?.equippedAvatarFrame}
                       avatarEffect={otherCosmetics?.equippedAvatarEffect}
                       showPresence={
@@ -336,13 +346,17 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                       <div className="flex items-center justify-between gap-2">
                         <p
                           className={`text-xs truncate min-w-0 ${
-                            chat.unreadCount > 0
-                              ? 'text-gray-800 dark:text-gray-200 font-medium'
-                              : 'text-gray-500 dark:text-gray-400'
+                            isMuseTyping
+                              ? 'text-[#0066FF] dark:text-blue-400 font-medium'
+                              : chat.unreadCount > 0
+                                ? 'text-gray-800 dark:text-gray-200 font-medium'
+                                : 'text-gray-500 dark:text-gray-400'
                           }`}
                         >
-                          {chat.lastMessagePreview ??
-                            (chat.isGroup ? 'Henüz mesaj yok' : '')}
+                          {isMuseTyping
+                            ? 'Yazıyor…'
+                            : (chat.lastMessagePreview ??
+                              (chat.isGroup ? 'Henüz mesaj yok' : ''))}
                         </p>
                         {chat.unreadCount > 0 && (
                           <span

@@ -31,6 +31,7 @@ interface TalkoProfileShowcaseProps {
   email?: string | null;
   about?: string | null;
   avatarUrl?: string | null;
+  userId?: string | null;
   isOfficial?: boolean;
   isVerified?: boolean | null;
   verifiedBadgeUrl?: string | null;
@@ -63,6 +64,7 @@ export const TalkoProfileShowcase: React.FC<TalkoProfileShowcaseProps> = ({
   email,
   about,
   avatarUrl,
+  userId = null,
   isOfficial = false,
   isVerified = false,
   verifiedBadgeUrl = null,
@@ -113,6 +115,7 @@ export const TalkoProfileShowcase: React.FC<TalkoProfileShowcaseProps> = ({
                 <UserAvatar
                   src={avatarUrl}
                   alt={displayName}
+                  userId={userId}
                   iconClassName="w-9 h-9"
                   iconStrokeWidth={1.75}
                 />
@@ -209,6 +212,7 @@ export const TalkoProfileShowcase: React.FC<TalkoProfileShowcaseProps> = ({
               <UserAvatar
                 src={avatarUrl}
                 alt={displayName}
+                userId={userId}
                 iconClassName="w-10 h-10"
                 iconStrokeWidth={1.75}
               />

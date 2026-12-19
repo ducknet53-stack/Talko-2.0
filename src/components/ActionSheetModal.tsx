@@ -250,6 +250,7 @@ export const ActionSheetModal: React.FC<ActionSheetModalProps> = ({
                           <UserAvatar
                             src={user.avatarUrl}
                             alt={user.displayName}
+                            userId={user.id}
                             iconClassName="w-5 h-5"
                           />
                         </div>

@@ -114,6 +114,7 @@ export const MessageReadersModal: React.FC<MessageReadersModalProps> = ({
                       <UserAvatar
                         src={reader.user?.avatarUrl}
                         alt={displayName}
+                        userId={reader.userId}
                         iconClassName="w-5 h-5"
                       />
                     </div>

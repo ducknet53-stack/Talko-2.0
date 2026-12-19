@@ -506,6 +506,7 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
             email={userEmail}
             about={profile?.about ?? null}
             avatarUrl={profile?.avatar_url}
+            userId={profile?.id}
             isOfficial={effectiveOfficial}
             isVerified={isVerified ?? profile?.is_verified}
             verifiedBadgeUrl={verifiedBadgeUrl}
@@ -1082,6 +1083,7 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                                         <UserAvatar
                                           src={friend.avatarUrl}
                                           alt={friend.displayName}
+                                          userId={friend.id}
                                           iconClassName="w-3.5 h-3.5"
                                         />
                                       </div>

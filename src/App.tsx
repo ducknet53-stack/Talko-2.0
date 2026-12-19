@@ -16,7 +16,13 @@ import { TalkoLogo } from './components/TalkoLogo';
 import { UserProfileCardModal } from './components/UserProfileCardModal';
 import { UsersPanel } from './components/UsersPanel';
 import { WinterFestivalModal } from './components/WinterFestivalModal';
+import { MuseIdentityContext } from './contexts/MuseIdentityContext';
 import { isVerifiedOfficialSession } from './lib/announcements';
+import {
+  MUSE_EMAIL,
+  fetchMuseAccountUserId,
+  preloadMuseAvatarGifs,
+} from './lib/museAvatar';
 import {
   formatGiftConversationPreview,
   hydrateGiftAndRewardRecords,
@@ -290,6 +296,10 @@ export default function App() {
   const [typingUsersById, setTypingUsersById] = useState<
     Record<string, { displayName: string; expiresAt: number }>
   >({});
+  const [museUserId, setMuseUserId] = useState<string | null>(null);
+  const [museDmTypingExpiresAt, setMuseDmTypingExpiresAt] = useState<
+    number | null
+  >(null);
   const [nowTick, setNowTick] = useState(() => new Date());
 
   const [moderationStatus, setModerationStatus] =
@@ -2091,6 +2101,159 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [typingUsersById]);
 
+  // Resolve verified Muse account UUID via read-only RPC (no email leak)
+  useEffect(() => {
+    const userId = session?.user?.id ?? null;
+    if (!userId) {
+      setMuseUserId(null);
+      setMuseDmTypingExpiresAt(null);
+      return;
+    }
+
+    const ownEmail = session?.user?.email?.trim().toLowerCase() ?? '';
+    const ownFallbackId = ownEmail === MUSE_EMAIL ? userId : null;
+    if (ownFallbackId) {
+      setMuseUserId(ownFallbackId);
+      preloadMuseAvatarGifs();
+    }
+
+    let active = true;
+    void (async () => {
+      const resolvedId = await fetchMuseAccountUserId();
+      if (!active) return;
+      const nextId = resolvedId ?? ownFallbackId;
+      setMuseUserId(nextId);
+      if (nextId) {
+        preloadMuseAvatarGifs();
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id, session?.user?.email]);
+
+  const museDirectChat = useMemo(() => {
+    const userId = session?.user?.id;
+    if (!userId || !museUserId || userId === museUserId) return null;
+    return (
+      conversations.find(
+        (chat) =>
+          !chat.isGroup &&
+          chat.otherUserId === museUserId &&
+          !chat.otherIsBanned
+      ) ?? null
+    );
+  }, [conversations, museUserId, session?.user?.id]);
+
+  const museDmTopic = useMemo(() => {
+    const userId = session?.user?.id;
+    if (
+      !userId ||
+      !museUserId ||
+      userId === museUserId ||
+      !museDirectChat ||
+      moderationStatus.activeBan
+    ) {
+      return null;
+    }
+    return buildTypingChannelTopic({
+      mode: 'chat',
+      currentUserId: userId,
+      otherUserId: museUserId,
+    });
+  }, [
+    moderationStatus.activeBan,
+    museDirectChat,
+    museUserId,
+    session?.user?.id,
+  ]);
+
+  // Background 1:1 DM typing listener so the Chats list row swaps to Muse's
+  // typing GIF even when another chat or list view is active. Strictly scoped
+  // to this user's own DM pair topic; never subscribes when DM is already open.
+  useEffect(() => {
+    const client = supabase;
+    const userId = session?.user?.id;
+    setMuseDmTypingExpiresAt(null);
+
+    if (
+      !client ||
+      !userId ||
+      !museUserId ||
+      userId === museUserId ||
+      !museDmTopic ||
+      typingTopic === museDmTopic
+    ) {
+      return;
+    }
+
+    let active = true;
+    const bgChannel = client.channel(museDmTopic, {
+      config: {
+        broadcast: { self: false },
+      },
+    });
+
+    bgChannel
+      .on('broadcast', { event: 'typing' }, ({ payload }) => {
+        if (!active || !payload || typeof payload !== 'object') return;
+        const data = payload as {
+          senderId?: unknown;
+          isTyping?: unknown;
+        };
+        if (data.senderId !== museUserId) return;
+        if (data.isTyping === true) {
+          setMuseDmTypingExpiresAt(Date.now() + 4000);
+        } else {
+          setMuseDmTypingExpiresAt(null);
+        }
+      })
+      .subscribe((status) => {
+        if (!active) return;
+        if (
+          status === 'CLOSED' ||
+          status === 'CHANNEL_ERROR' ||
+          status === 'TIMED_OUT'
+        ) {
+          setMuseDmTypingExpiresAt(null);
+        }
+      });
+
+    return () => {
+      active = false;
+      setMuseDmTypingExpiresAt(null);
+      void client.removeChannel(bgChannel);
+    };
+  }, [museDmTopic, museUserId, session?.user?.id, typingTopic]);
+
+  // Auto-expire background Muse DM typing state if Muse disconnects mid-typing
+  useEffect(() => {
+    if (museDmTypingExpiresAt === null) return;
+    const delayMs = Math.max(150, museDmTypingExpiresAt - Date.now());
+    const timer = window.setTimeout(() => {
+      setMuseDmTypingExpiresAt(null);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [museDmTypingExpiresAt]);
+
+  const museTypingChatId = useMemo(() => {
+    if (!museDirectChat || !museUserId) return null;
+    const typingInOpenDm =
+      workspaceMode === 'chat' &&
+      selectedUser?.id === museUserId &&
+      Boolean(typingUsersById[museUserId]);
+    const typingInBackground = museDmTypingExpiresAt !== null;
+    return typingInOpenDm || typingInBackground ? museDirectChat.id : null;
+  }, [
+    museDirectChat,
+    museDmTypingExpiresAt,
+    museUserId,
+    selectedUser?.id,
+    typingUsersById,
+    workspaceMode,
+  ]);
+
   const handleTypingChange = useCallback((isTyping: boolean) => {
     const userId = currentUserIdRef.current;
     const channel = typingChannelRef.current;
@@ -2131,6 +2294,7 @@ export default function App() {
     if (session?.user?.id) {
       saveActiveChatSession(session.user.id, null, null);
     }
+    setMuseDmTypingExpiresAt(null);
     await supabase.auth.signOut();
   }, [session?.user?.id]);
 
@@ -3394,6 +3558,7 @@ export default function App() {
     winterFestivalState?.event?.status === 'active';
 
   return (
+    <MuseIdentityContext.Provider value={museUserId}>
     <div className="h-dvh w-full flex overflow-hidden bg-slate-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 transition-colors">
       {/* Left Sidebar: 2-Tab Navigation (Sohbetler & Kullanıcılar) */}
       <aside
@@ -3407,6 +3572,7 @@ export default function App() {
             <ChatsPanel
               chats={conversations}
               selectedChatId={activeConversationId}
+              museTypingChatId={museTypingChatId}
               onlineUserIds={onlineUserIds}
               loading={conversationsLoading}
               error={conversationsError}
@@ -3483,6 +3649,7 @@ export default function App() {
           hasTarget={hasActiveTarget}
           currentUserId={session.user.id}
           targetKey={resolvedTargetKey}
+          targetUserId={activeTargetUserId}
           targetTitle={resolvedTargetTitle}
           targetSubtitle={resolvedTargetSubtitle}
           targetAvatarUrl={resolvedTargetAvatarUrl}
@@ -3707,5 +3874,6 @@ export default function App() {
         onCreateGroup={handleCreateGroup}
       />
     </div>
+    </MuseIdentityContext.Provider>
   );
 }

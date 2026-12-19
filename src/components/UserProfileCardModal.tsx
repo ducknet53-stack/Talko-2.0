@@ -177,6 +177,7 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
             username={trimmedUsername}
             about={trimmedAbout}
             avatarUrl={liveUser.avatarUrl}
+            userId={liveUser.id}
             isOfficial={isOfficial}
             isVerified={liveUser.isVerified}
             verifiedBadgeUrl={verifiedBadgeUrl}
