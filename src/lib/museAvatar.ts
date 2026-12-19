@@ -2,11 +2,13 @@ import { supabase } from './supabase';
 
 export const MUSE_EMAIL = 'muse@gmail.com';
 export const MUSE_IDLE_AVATAR_GIF =
-  '/assets/aistudio/Jolly_profil_GIF_da74bd09.gif';
+  '/assets/aistudio/02-PORTRAIT_META-MUSE-CHARM_6a5ca4d3.gif';
 export const MUSE_TYPING_AVATAR_GIF =
-  '/assets/aistudio/Jolly_laptopun__n_nde_yaz_yor_9527d24f.gif';
+  '/assets/aistudio/hvyrrXrjDhGG8DxWN62_f4e5b7a7.gif';
 
 const RESERVED_ASSET_FILENAMES = [
+  '02-portrait_meta-muse-charm_6a5ca4d3.gif',
+  'hvyrrxrjdhgg8dxwn62_f4e5b7a7.gif',
   'jolly_profil_gif_da74bd09.gif',
   'jolly_laptopun__n_nde_yaz_yor_9527d24f.gif',
 ];

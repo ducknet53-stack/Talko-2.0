@@ -39,7 +39,9 @@ export const MuseAnimatedAvatar: React.FC<MuseAnimatedAvatarProps> = ({
 
   return (
     <div
-      className={`relative w-full h-full overflow-hidden rounded-[inherit] bg-black ${className}`}
+      className={`relative w-full h-full overflow-hidden rounded-[inherit] ${
+        isTyping ? 'bg-black' : 'bg-[#EBEBEB]'
+      } ${className}`}
     >
       <img
         src={src}
@@ -48,18 +50,20 @@ export const MuseAnimatedAvatar: React.FC<MuseAnimatedAvatarProps> = ({
         decoding="async"
         draggable={false}
         onError={() => setFailedSrc(src)}
-        className={`block w-full h-full select-none ${
+        className={`block w-full h-full select-none object-cover ${
           isTyping
-            ? 'object-contain scale-[1.03] bg-black'
-            : 'object-cover object-center scale-[1.04]'
+            ? 'object-center scale-[1.02] bg-black'
+            : 'object-[50%_36%] bg-[#EBEBEB]'
         }`}
       />
       <span
         aria-hidden="true"
         className={
-          frameStyle === 'card'
-            ? 'pointer-events-none absolute inset-0 rounded-[inherit] shadow-[inset_0_0_16px_5px_rgba(9,13,20,0.9),inset_0_0_0_1px_rgba(255,244,224,0.22)]'
-            : 'pointer-events-none absolute inset-0 rounded-[inherit] shadow-[inset_0_0_7px_2px_rgba(9,13,20,0.82),inset_0_0_0_1px_rgba(255,244,224,0.18)]'
+          isTyping
+            ? frameStyle === 'card'
+              ? 'pointer-events-none absolute inset-0 rounded-[inherit] shadow-[inset_0_0_14px_4px_rgba(9,13,20,0.88),inset_0_0_0_1px_rgba(255,244,224,0.22)]'
+              : 'pointer-events-none absolute inset-0 rounded-[inherit] shadow-[inset_0_0_7px_2px_rgba(9,13,20,0.8),inset_0_0_0_1px_rgba(255,244,224,0.18)]'
+            : 'pointer-events-none absolute inset-0 rounded-[inherit] shadow-[inset_0_0_0_1px_rgba(0,0,0,0.08)]'
         }
       />
     </div>
