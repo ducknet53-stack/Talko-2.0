@@ -18,6 +18,7 @@ import type {
 } from '../types/talko';
 import { logSupabaseError } from './profiles';
 import { supabase } from './supabase';
+import { formatVoiceConversationPreview } from './voiceMedia';
 
 const GIFT_CHUNK_SIZE = 50;
 
@@ -122,6 +123,9 @@ export function formatGiftConversationPreview(record: MessageRecord): string {
   }
   if (record.message_type === 'image') {
     return record.body?.trim() ? `📷 ${record.body.trim()}` : '📷 Fotoğraf';
+  }
+  if (record.message_type === 'voice') {
+    return formatVoiceConversationPreview(record.media_duration_ms);
   }
   return record.body ?? '';
 }

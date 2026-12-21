@@ -10,7 +10,7 @@ export type AccountType = 'standard' | 'official';
 
 export type MessageDeliveryStatus = 'sending' | 'sent' | 'failed';
 
-export type MessageType = 'text' | 'image';
+export type MessageType = 'text' | 'image' | 'voice';
 
 export type GiftCode = 'snow_surprise';
 
@@ -89,6 +89,7 @@ export interface ChatMessageItem {
   mediaUrl?: string | null;
   mediaMime?: string | null;
   mediaSize?: number | null;
+  mediaDurationMs?: number | null;
   isAnnouncement?: boolean;
   announcementId?: string | null;
   giftDeliveryId?: string | null;
@@ -115,6 +116,7 @@ export interface MessageRecord {
   media_url?: string | null;
   media_mime?: string | null;
   media_size?: number | null;
+  media_duration_ms?: number | null;
   is_announcement?: boolean;
   announcement_id?: string | null;
   gift_delivery_id?: string | null;

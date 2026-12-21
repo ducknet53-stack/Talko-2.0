@@ -75,6 +75,13 @@ import { SnowSurpriseGiftCard } from './SnowSurpriseGiftCard';
 import { TalkoLogo } from './TalkoLogo';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
+import { VoiceMessageBubble } from './VoiceMessageBubble';
+import {
+  VoiceMicTriggerButton,
+  VoiceRecorderBar,
+  useVoiceRecorderController,
+  type VoiceDraftClip,
+} from './VoiceRecorderControl';
 import {
   CosmeticAvatarFrame,
   CosmeticProfileBadge,
@@ -140,6 +147,9 @@ interface ChatWorkspaceProps {
   onlineUserIds?: Set<string>;
   onSendMessage: (text: string) => Promise<boolean>;
   onSendImage?: (file: File, caption: string) => Promise<boolean>;
+  onSendVoice?: (
+    clip: VoiceDraftClip
+  ) => Promise<{ ok: boolean; error: string | null }>;
   onLoadOlderMessages?: () => Promise<void> | void;
   onRetryFailedMessage?: (msg: ChatMessageItem) => Promise<boolean> | void;
   onDismissFailedMessage?: (messageId: string) => void;
@@ -546,6 +556,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onlineUserIds,
   onSendMessage,
   onSendImage,
+  onSendVoice,
   onLoadOlderMessages,
   onRetryFailedMessage,
   onDismissFailedMessage,
@@ -866,11 +877,39 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     !viewerIsOfficial;
   const isComposerBlocked = isMuted || targetIsBanned || isOfficialReadOnly;
 
+  const voiceRecorder = useVoiceRecorderController({
+    onSendVoice: async (clip) =>
+      onSendVoice
+        ? onSendVoice(clip)
+        : { ok: false, error: 'Sesli mesaj gönderilemiyor.' },
+    onError: (msg) => setLocalMediaError(msg),
+    onBeforeRecord: () => {
+      stopTyping();
+      setEmojiOpen(false);
+      clearPendingImage();
+      setLocalMediaError(null);
+      setLocalActionError(null);
+    },
+  });
+  const voicePhaseRef = useRef(voiceRecorder.state.phase);
+  voicePhaseRef.current = voiceRecorder.state.phase;
+  const cancelVoiceRecordingRef = useRef(voiceRecorder.cancelAll);
+  cancelVoiceRecordingRef.current = voiceRecorder.cancelAll;
+
+  useEffect(() => {
+    if (voicePhaseRef.current !== 'idle') {
+      cancelVoiceRecordingRef.current();
+    }
+  }, [targetKey, mode, hasTarget]);
+
   useEffect(() => {
     if (!isComposerBlocked) return;
     stopTyping();
     setEmojiOpen(false);
     clearPendingImage();
+    if (voicePhaseRef.current !== 'idle') {
+      cancelVoiceRecordingRef.current();
+    }
     if (editingMessageRef.current) {
       setEditingMessage(null);
       setDraft('');
@@ -1180,6 +1219,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       setLocalActionError(null);
       setEmojiOpen(false);
 
+      if (msg.messageType === 'voice') {
+        return;
+      }
+
       const isImage =
         msg.messageType === 'image' ||
         Boolean(msg.mediaPath) ||
@@ -1445,6 +1488,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         isPersisted &&
         isOutgoing &&
         !isGiftOrRewardMessage &&
+        msg.messageType !== 'voice' &&
         Boolean(onEditMessage);
       const canDelete =
         !targetIsBanned &&
@@ -1453,7 +1497,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         !isGiftOrRewardMessage &&
         Boolean(onDeleteMessage);
       const canCopy =
-        isPersisted && hasCopyableText && !isGiftOrRewardMessage;
+        isPersisted &&
+        hasCopyableText &&
+        !isGiftOrRewardMessage &&
+        msg.messageType !== 'voice';
       const canReport =
         !targetIsBanned &&
         isPersisted &&
@@ -1896,15 +1943,21 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 const isGiftOrRewardMessage =
                   !isDeleted &&
                   Boolean(msg.giftDeliveryId || msg.rewardShareId);
+                const isVoiceMessage =
+                  !isDeleted &&
+                  !isGiftOrRewardMessage &&
+                  msg.messageType === 'voice';
                 const isImageMessage =
                   !isDeleted &&
                   !isGiftOrRewardMessage &&
+                  !isVoiceMessage &&
                   (msg.messageType === 'image' ||
                     Boolean(msg.mediaPath) ||
                     Boolean(msg.mediaUrl));
                 const hasCaption =
                   !isDeleted &&
                   !isGiftOrRewardMessage &&
+                  !isVoiceMessage &&
                   Boolean(msg.body && msg.body.trim());
                 const showGroupSenderColumn = mode === 'group' && !isOutgoing;
                 const showGroupSenderName =
@@ -2114,9 +2167,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         } ${
                           isImageMessage
                             ? 'p-1.5'
-                            : isGiftOrRewardMessage
-                              ? 'p-3'
-                              : 'px-3.5 py-2.5 min-w-[74px]'
+                            : isVoiceMessage
+                              ? 'px-3 py-2.5'
+                              : isGiftOrRewardMessage
+                                ? 'p-3'
+                                : 'px-3.5 py-2.5 min-w-[74px]'
                         } ${
                           isDeleted
                             ? isOutgoing
@@ -2167,6 +2222,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 : (groupSender?.displayName || senderLabel)
                             }
                             onOpenOfficialGift={onOpenOfficialGift}
+                          />
+                        ) : isVoiceMessage ? (
+                          <VoiceMessageBubble
+                            msg={msg}
+                            currentUserId={currentUserId}
+                            isOutgoing={isOutgoing}
+                            themeOption={activeChatThemeOption}
                           />
                         ) : (
                           <>
@@ -2673,6 +2735,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               <SendHorizontal className="w-5 h-5" />
             </button>
           </div>
+        ) : voiceRecorder.state.phase !== 'idle' && !isOfficialReadOnly ? (
+          <VoiceRecorderBar
+            state={voiceRecorder.state}
+            onCancel={voiceRecorder.cancelAll}
+            onStopToPreview={voiceRecorder.stopToPreview}
+            onSendPreview={voiceRecorder.sendPreview}
+          />
         ) : (
           <form
             onSubmit={(e) => void handleSubmit(e)}
@@ -2779,6 +2848,15 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   <span>Kaydet</span>
                 </button>
               </div>
+            ) : !pendingImage && !draft.trim() && onSendVoice ? (
+              <VoiceMicTriggerButton
+                disabled={isComposerBlocked || sending || uploadingImage}
+                onStartTap={voiceRecorder.startTapRecording}
+                onStartHold={voiceRecorder.startHoldRecording}
+                onHoldMove={voiceRecorder.handleHoldMove}
+                onHoldEnd={voiceRecorder.handleHoldEnd}
+                onHoldCancel={voiceRecorder.handleHoldCancel}
+              />
             ) : (
               <button
                 type="submit"

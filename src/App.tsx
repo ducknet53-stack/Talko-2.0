@@ -47,6 +47,7 @@ import {
   resolveChatMediaSignedUrl,
   sendDirectImageMessage,
   sendPersistentMessage,
+  sendVoiceMessage,
   sortChatsByLatest,
   type GroupDetails,
 } from './lib/messages';
@@ -94,6 +95,16 @@ import {
   recordProfilePreferencePersonalization,
   setConversationChatTheme,
 } from './lib/winterFestival';
+import {
+  clearAllVoiceCache,
+  syncVoiceCacheSessionUser,
+} from './lib/voiceCache';
+import {
+  evictVoiceSignedUrlCache,
+  formatVoiceConversationPreview,
+} from './lib/voiceMedia';
+import { stopAllVoicePlayback } from './lib/voicePlaybackBus';
+import type { VoiceDraftClip } from './components/VoiceRecorderControl';
 import type {
   ActiveTab,
   ChatMessageItem,
@@ -366,6 +377,7 @@ export default function App() {
   useEffect(() => {
     currentUserIdRef.current = session?.user?.id ?? null;
     accessTokenRef.current = session?.access_token ?? null;
+    void syncVoiceCacheSessionUser(session?.user?.id ?? null);
   }, [session?.user?.id, session?.access_token]);
 
   useEffect(() => {
@@ -1150,6 +1162,7 @@ export default function App() {
 
             let hydratedRecord = newRecord;
             if (
+              newRecord.message_type !== 'voice' &&
               (newRecord.message_type === 'image' || newRecord.media_path) &&
               newRecord.media_path &&
               !newRecord.media_url
@@ -1357,6 +1370,7 @@ export default function App() {
               let hydratedRecord = updatedRecord;
               if (
                 !updatedRecord.deleted_at &&
+                updatedRecord.message_type !== 'voice' &&
                 (updatedRecord.message_type === 'image' ||
                   updatedRecord.media_path) &&
                 updatedRecord.media_path &&
@@ -2295,6 +2309,9 @@ export default function App() {
       saveActiveChatSession(session.user.id, null, null);
     }
     setMuseDmTypingExpiresAt(null);
+    stopAllVoicePlayback();
+    evictVoiceSignedUrlCache();
+    await clearAllVoiceCache();
     await supabase.auth.signOut();
   }, [session?.user?.id]);
 
@@ -2867,6 +2884,148 @@ export default function App() {
     ]
   );
 
+  const handleSendVoice = useCallback(
+    async (
+      clip: VoiceDraftClip
+    ): Promise<{ ok: boolean; error: string | null }> => {
+      const userId = session?.user?.id;
+      const recipientId = selectedUserRef.current?.id ?? null;
+      const currentConvId = activeConversationIdRef.current;
+
+      if (moderationStatus.activeBan) {
+        const msg = 'Hesabınız banlı olduğu için sesli mesaj gönderemezsiniz.';
+        setSendError(msg);
+        return { ok: false, error: msg };
+      }
+
+      if (moderationStatus.activeMute) {
+        const msg =
+          'Hesabınız geçici olarak susturuldu. Sesli mesaj gönderemezsiniz.';
+        setSendError(msg);
+        return { ok: false, error: msg };
+      }
+
+      const currentChat = currentConvId
+        ? conversations.find((c) => c.id === currentConvId) ?? null
+        : null;
+      if (currentChat && !currentChat.isGroup && currentChat.otherIsBanned) {
+        const msg = 'Bu hesap banlandığı için mesaj gönderemezsiniz.';
+        setSendError(msg);
+        return { ok: false, error: msg };
+      }
+
+      const targetIsOfficialRecipient = Boolean(
+        selectedUserRef.current?.isOfficial ||
+          (currentChat && !currentChat.isGroup && currentChat.otherIsOfficial)
+      );
+      if (targetIsOfficialRecipient && !effectiveIsOfficial) {
+        const msg = 'Bu hesaba mesaj gönderilemez.';
+        setSendError(msg);
+        return { ok: false, error: msg };
+      }
+
+      if (!userId || (!currentConvId && !recipientId)) {
+        const msg = 'Sesli mesaj göndermek için geçerli bir alıcı seçilmelidir.';
+        setSendError(msg);
+        return { ok: false, error: msg };
+      }
+
+      setSendError(null);
+
+      const { message, error } = await sendVoiceMessage({
+        currentUserId: userId,
+        recipientId,
+        conversationId: currentConvId,
+        blob: clip.blob,
+        durationMs: clip.durationMs,
+        mimeType: clip.mimeType,
+      });
+
+      const isStillOnSameTarget = currentConvId
+        ? activeConversationIdRef.current === currentConvId
+        : !activeConversationIdRef.current &&
+          workspaceModeRef.current === 'chat' &&
+          selectedUserRef.current?.id === recipientId;
+
+      if (error || !message) {
+        const errText = error || 'Sesli mesaj gönderilemedi.';
+        if (isStillOnSameTarget) {
+          setSendError(errText);
+        }
+        if (
+          error &&
+          /ban|susturul|42501|row-level security|mesaj gönderilemez/i.test(
+            error
+          )
+        ) {
+          void refreshModerationStatus();
+          void refreshConversations();
+          void fetchDirectoryProfiles(userId).then((dirRes) => {
+            if (currentUserIdRef.current === userId && !dirRes.error) {
+              setDirectoryUsers(dirRes.users);
+            }
+          });
+        }
+        return { ok: false, error: errText };
+      }
+
+      const persistedItem = mapMessageRecordToItem(message, userId);
+      notifyMessageSentSound(message.id);
+
+      if (
+        isStillOnSameTarget &&
+        activeConversationIdRef.current !== message.conversation_id
+      ) {
+        activeConversationIdRef.current = message.conversation_id;
+        setActiveConversationId(message.conversation_id);
+        saveActiveChatSession(userId, message.conversation_id, recipientId);
+        void loadConversationParticipants(message.conversation_id);
+      }
+
+      if (
+        isStillOnSameTarget ||
+        activeConversationIdRef.current === message.conversation_id
+      ) {
+        setActiveMessages((prev) =>
+          mergeAndSortMessages([...prev, persistedItem])
+        );
+      }
+
+      const voicePreview = formatVoiceConversationPreview(
+        message.media_duration_ms ?? clip.durationMs
+      );
+
+      setConversations((prev) =>
+        sortChatsByLatest(
+          prev.map((c) =>
+            c.id === message.conversation_id
+              ? {
+                  ...c,
+                  lastMessagePreview: voicePreview,
+                  lastMessageAt: formatChatListTime(message.created_at),
+                  lastMessageAtIso: message.created_at,
+                  unreadCount: 0,
+                }
+              : c
+          )
+        )
+      );
+
+      void refreshConversations();
+      return { ok: true, error: null };
+    },
+    [
+      conversations,
+      effectiveIsOfficial,
+      loadConversationParticipants,
+      moderationStatus.activeBan,
+      moderationStatus.activeMute,
+      refreshConversations,
+      refreshModerationStatus,
+      session?.user?.id,
+    ]
+  );
+
   const handleEditMessage = useCallback(
     async (
       messageId: string,
@@ -2936,6 +3095,7 @@ export default function App() {
       const { message, error } = await deleteMessageForEveryone({
         messageId: msg.id,
         mediaPath: msg.mediaPath,
+        messageType: msg.messageType,
       });
 
       if (error || !message) {
@@ -3679,6 +3839,7 @@ export default function App() {
           onlineUserIds={onlineUserIds}
           onSendMessage={handleSendMessage}
           onSendImage={handleSendImage}
+          onSendVoice={handleSendVoice}
           onLoadOlderMessages={handleLoadOlderMessages}
           onRetryFailedMessage={handleRetryFailedMessage}
           onDismissFailedMessage={handleDismissFailedMessage}

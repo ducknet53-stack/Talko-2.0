@@ -3,6 +3,7 @@ import type {
   ChatSummary,
   ConversationParticipantReceipt,
   MessageRecord,
+  MessageType,
   ProfileRecord,
   UserDirectoryItem,
 } from '../types/talko';
@@ -16,6 +17,13 @@ import {
 } from './media';
 import { logSupabaseError, mapProfileToDirectoryItem } from './profiles';
 import { supabase } from './supabase';
+import { putCachedVoiceBlob, removeCachedVoiceBlob } from './voiceCache';
+import {
+  VOICE_MESSAGES_BUCKET,
+  evictVoiceSignedUrlCache,
+  mapVoiceStorageError,
+  validateVoiceRecording,
+} from './voiceMedia';
 
 const LEGACY_MESSAGE_SELECT_FIELDS =
   'id, conversation_id, sender_id, body, message_type, media_path, media_url, media_mime, media_size, created_at';
@@ -31,6 +39,9 @@ const GIFT_MESSAGE_SELECT_FIELDS =
 
 const MESSAGE_SELECT_FIELDS =
   `${GIFT_MESSAGE_SELECT_FIELDS}, festival_event_id`;
+
+const VOICE_MESSAGE_SELECT_FIELDS =
+  `${MESSAGE_SELECT_FIELDS}, media_duration_ms`;
 
 const SIGNED_URL_TTL_SECONDS = 3600;
 const SIGNED_URL_CACHE_MS = 50 * 60 * 1000;
@@ -188,6 +199,7 @@ export function mapMessageRecordToItem(
     mediaUrl: isDeleted ? null : (record.media_url ?? null),
     mediaMime: isDeleted ? null : (record.media_mime ?? null),
     mediaSize: isDeleted ? null : (record.media_size ?? null),
+    mediaDurationMs: isDeleted ? null : (record.media_duration_ms ?? null),
     isAnnouncement: Boolean(record.is_announcement),
     announcementId: record.announcement_id ?? null,
     giftDeliveryId: isDeleted ? null : (record.gift_delivery_id ?? null),
@@ -239,6 +251,9 @@ export function mergeAndSortMessages(
       body: isDeleted ? '' : msg.body,
       mediaPath: isDeleted ? null : (msg.mediaPath || existing.mediaPath || null),
       mediaUrl: isDeleted ? null : (msg.mediaUrl || existing.mediaUrl || null),
+      mediaDurationMs: isDeleted
+        ? null
+        : (msg.mediaDurationMs ?? existing.mediaDurationMs ?? null),
       editedAt: isDeleted ? null : (msg.editedAt ?? existing.editedAt ?? null),
       deletedAt: msg.deletedAt ?? existing.deletedAt ?? null,
       deletedBy: msg.deletedBy ?? existing.deletedBy ?? null,
@@ -336,7 +351,7 @@ async function attachSignedUrlsToRecords(
   const uniquePaths = Array.from(
     new Set(
       records
-        .filter((rec) => !rec.deleted_at)
+        .filter((rec) => !rec.deleted_at && rec.message_type !== 'voice')
         .map((rec) => rec.media_path?.trim())
         .filter((path): path is string => Boolean(path))
     )
@@ -395,7 +410,7 @@ async function attachSignedUrlsToRecords(
   }
 
   return records.map((rec) => {
-    if (rec.deleted_at) return rec;
+    if (rec.deleted_at || rec.message_type === 'voice') return rec;
     const path = rec.media_path?.trim();
     if (!path) return rec;
     const signedUrl = signedByPath.get(path);
@@ -602,7 +617,14 @@ export async function fetchConversationMessages(
     };
 
     let rawRecords: MessageRecord[] = [];
-    const primaryRes = await buildQuery(MESSAGE_SELECT_FIELDS);
+    let primaryRes = await buildQuery(VOICE_MESSAGE_SELECT_FIELDS);
+
+    if (
+      primaryRes.error &&
+      isMissingRpcOrColumnError(primaryRes.error, 'media_duration_ms')
+    ) {
+      primaryRes = await buildQuery(MESSAGE_SELECT_FIELDS);
+    }
 
     if (primaryRes.error) {
       if (
@@ -1013,6 +1035,150 @@ export async function sendDirectImageMessage(params: {
   }
 }
 
+export async function sendVoiceMessage(params: {
+  currentUserId: string;
+  recipientId?: string | null;
+  conversationId?: string | null;
+  blob: Blob;
+  durationMs: number;
+  mimeType: string;
+}): Promise<{ message: MessageRecord | null; error: string | null }> {
+  if (!supabase) {
+    return {
+      message: null,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  const validation = validateVoiceRecording({
+    blob: params.blob,
+    durationMs: params.durationMs,
+    mimeType: params.mimeType,
+  });
+
+  if (!validation.valid || !validation.baseMimeType || !validation.extension) {
+    return {
+      message: null,
+      error: validation.error || 'Ses kaydı doğrulanamadı.',
+    };
+  }
+
+  let uploadedPath: string | null = null;
+
+  try {
+    let targetConversationId = params.conversationId?.trim() || null;
+
+    if (!targetConversationId) {
+      if (!params.recipientId) {
+        return {
+          message: null,
+          error: 'Sesli mesaj göndermek için geçerli bir alıcı seçilmelidir.',
+        };
+      }
+
+      const { data: convData, error: convError } = await supabase.rpc(
+        'get_or_create_direct_conversation',
+        { p_recipient_id: params.recipientId }
+      );
+
+      if (convError || typeof convData !== 'string' || !convData) {
+        logSupabaseError('get_or_create_direct_conversation voice', convError);
+        return {
+          message: null,
+          error: mapSchemaOrDbError(
+            convError ?? {},
+            'Sohbet kanalı hazırlanamadı.'
+          ),
+        };
+      }
+
+      targetConversationId = convData;
+    }
+
+    const randomSuffix = Math.random().toString(36).slice(2, 8);
+    const objectPath = `${targetConversationId}/${params.currentUserId}/voice-${Date.now()}-${randomSuffix}.${validation.extension}`;
+    const safeDurationMs = Math.min(
+      125_000,
+      Math.max(1, Math.round(params.durationMs))
+    );
+
+    const { error: uploadError } = await supabase.storage
+      .from(VOICE_MESSAGES_BUCKET)
+      .upload(objectPath, params.blob, {
+        contentType: validation.baseMimeType,
+        cacheControl: '3600',
+        upsert: false,
+      });
+
+    if (uploadError) {
+      logSupabaseError('sendVoiceMessage storage', uploadError);
+      return {
+        message: null,
+        error: mapVoiceStorageError(uploadError, 'Ses dosyası yüklenemedi.'),
+      };
+    }
+
+    uploadedPath = objectPath;
+
+    const voicePayload = {
+      conversation_id: targetConversationId,
+      sender_id: params.currentUserId,
+      body: '',
+      message_type: 'voice' as const,
+      media_path: objectPath,
+      media_url: null,
+      media_mime: validation.baseMimeType,
+      media_size: params.blob.size,
+      media_duration_ms: safeDurationMs,
+    };
+
+    const insertRes = await supabase
+      .from('messages')
+      .insert(voicePayload)
+      .select(VOICE_MESSAGE_SELECT_FIELDS)
+      .single();
+
+    if (insertRes.error || !insertRes.data) {
+      logSupabaseError('sendVoiceMessage insert', insertRes.error);
+      evictVoiceSignedUrlCache(objectPath);
+      await supabase.storage.from(VOICE_MESSAGES_BUCKET).remove([objectPath]);
+      uploadedPath = null;
+      return {
+        message: null,
+        error: mapVoiceStorageError(
+          insertRes.error ?? {},
+          'Sesli mesaj kaydedilemedi. Lütfen migration betiğinin uygulandığını kontrol edin.'
+        ),
+      };
+    }
+
+    const record = insertRes.data as unknown as MessageRecord;
+
+    // Cache sender's own recorded clip locally so replay uses zero download egress
+    void putCachedVoiceBlob({
+      userId: params.currentUserId,
+      mediaPath: objectPath,
+      blob: params.blob,
+      mimeType: validation.baseMimeType,
+    });
+
+    return { message: record, error: null };
+  } catch (err) {
+    logSupabaseError('sendVoiceMessage exception', err);
+    if (uploadedPath && supabase) {
+      evictVoiceSignedUrlCache(uploadedPath);
+      void supabase.storage
+        .from(VOICE_MESSAGES_BUCKET)
+        .remove([uploadedPath])
+        .catch(() => {});
+    }
+    return {
+      message: null,
+      error: 'Sesli mesaj gönderilirken bağlantı hatası oluştu.',
+    };
+  }
+}
+
 export async function editMessage(params: {
   messageId: string;
   body: string;
@@ -1070,6 +1236,7 @@ export async function editMessage(params: {
 export async function deleteMessageForEveryone(params: {
   messageId: string;
   mediaPath?: string | null;
+  messageType?: MessageType | null;
 }): Promise<{ message: MessageRecord | null; error: string | null }> {
   if (!supabase) {
     return {
@@ -1103,14 +1270,26 @@ export async function deleteMessageForEveryone(params: {
     }
 
     if (params.mediaPath) {
-      evictChatMediaSignedUrlCache(params.mediaPath);
-      if (!params.mediaPath.startsWith('announcements/')) {
+      const isVoice = params.messageType === 'voice';
+      if (isVoice) {
+        evictVoiceSignedUrlCache(params.mediaPath);
+        void removeCachedVoiceBlob(params.mediaPath);
         void supabase.storage
-          .from(CHAT_MEDIA_BUCKET)
+          .from(VOICE_MESSAGES_BUCKET)
           .remove([params.mediaPath])
           .catch((cleanupErr) => {
-            logSupabaseError('deleteMessage media cleanup', cleanupErr);
+            logSupabaseError('deleteMessage voice cleanup', cleanupErr);
           });
+      } else {
+        evictChatMediaSignedUrlCache(params.mediaPath);
+        if (!params.mediaPath.startsWith('announcements/')) {
+          void supabase.storage
+            .from(CHAT_MEDIA_BUCKET)
+            .remove([params.mediaPath])
+            .catch((cleanupErr) => {
+              logSupabaseError('deleteMessage media cleanup', cleanupErr);
+            });
+        }
       }
     }
 
