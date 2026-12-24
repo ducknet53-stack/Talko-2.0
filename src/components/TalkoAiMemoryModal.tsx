@@ -136,7 +136,7 @@ export const TalkoAiMemoryModal: React.FC<TalkoAiMemoryModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={scope === 'personal' ? 'Kişisel Talko AI Hafızası' : 'Grup Talko AI Hafızası'}
+      aria-label={scope === 'personal' ? 'Kişisel Talko Spark Hafızası' : 'Grup Talko Spark Hafızası'}
       onClick={onClose}
       className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
@@ -180,7 +180,7 @@ export const TalkoAiMemoryModal: React.FC<TalkoAiMemoryModalProps> = ({
               </p>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
                 {enabled
-                  ? 'Talko AI aşağıdaki kayıtlı notları yanıtlarda dikkate alır.'
+                  ? 'Talko Spark aşağıdaki kayıtlı notları yanıtlarda dikkate alır.'
                   : 'Kapalı. İzinsiz kalıcı hafıza oluşturulmaz.'}
               </p>
             </div>
@@ -206,7 +206,7 @@ export const TalkoAiMemoryModal: React.FC<TalkoAiMemoryModalProps> = ({
             <ShieldCheck className="w-4 h-4 text-[#0066FF] dark:text-blue-400 shrink-0 mt-0.5" />
             <span>
               {scope === 'personal'
-                ? 'Kişisel notlarınız yalnızca birebir Talko AI sohbetinde kullanılır ve grup üyelerine asla açılmaz.'
+                ? 'Kişisel notlarınız yalnızca birebir Talko Spark sohbetinde kullanılır ve grup üyelerine asla açılmaz.'
                 : 'Grup hafızası yalnızca bu grubun üyeleri içindir; kişisel hafızalar buraya aktarılmaz.'}
             </span>
           </div>

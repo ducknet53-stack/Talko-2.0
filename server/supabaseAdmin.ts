@@ -111,7 +111,7 @@ export async function requireAuthenticatedUser(
       return {
         user: null,
         token: null,
-        error: 'Hesabınız banlı olduğu için Talko AI kullanılamaz.',
+        error: 'Hesabınız banlı olduğu için Talko Spark kullanılamaz.',
         status: 403,
       };
     }

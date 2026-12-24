@@ -19,13 +19,13 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
-      - key: GEMINI_API_KEY
+      - key: OPENROUTER_API_KEY
         sync: false
+      - key: OPENROUTER_MODEL
+        value: "openai/gpt-4o-mini"
       - key: TALKO_FOUNDER_EMAIL
         sync: false
       - key: TALKO_FOUNDER_USER_ID
         sync: false
-      - key: TALKO_AI_MODEL
-        value: "gemini-helium"
       - key: TALKO_AI_DAILY_LIMIT
         value: "100"

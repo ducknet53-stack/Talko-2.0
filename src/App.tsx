@@ -2285,7 +2285,7 @@ export default function App() {
               phase: 'error',
               text: '',
               lastSeq: prev[convId]?.lastSeq ?? 0,
-              error: data.error || 'Talko AI yanıtı üretilirken hata oluştu.',
+              error: data.error || 'Talko Spark yanıtı üretilirken hata oluştu.',
               updatedAt: Date.now(),
             },
           }));
@@ -2910,7 +2910,7 @@ export default function App() {
                 phase: 'error',
                 text: '',
                 lastSeq: 0,
-                error: aiRes.error || 'Talko AI çağrısı başlatılamadı.',
+                error: aiRes.error || 'Talko Spark çağrısı başlatılamadı.',
                 updatedAt: Date.now(),
               },
             }));
@@ -3106,7 +3106,7 @@ export default function App() {
                 phase: 'error',
                 text: '',
                 lastSeq: 0,
-                error: aiRes.error || 'Talko AI çağrısı başlatılamadı.',
+                error: aiRes.error || 'Talko Spark çağrısı başlatılamadı.',
                 updatedAt: Date.now(),
               },
             }));

@@ -599,7 +599,6 @@ export interface TalkoAiConfig {
 
 export interface TalkoAiStatus {
   configured: boolean;
-  model: string;
   visionSupported: boolean;
   imageGenerationAvailable: boolean;
   dailyQuotaLimit: number;

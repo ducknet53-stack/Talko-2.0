@@ -20,7 +20,7 @@ export const GroupAiTypingBubble: React.FC<GroupAiTypingBubbleProps> = ({
       <TalkoAiAvatar size="xs" className="mb-0.5" />
       <div className="max-w-[85%] sm:max-w-[76%] md:max-w-[68%] rounded-[22px] rounded-bl-[6px] px-3.5 py-2.5 bg-white dark:bg-[#132033] border border-blue-200/80 dark:border-blue-900/60 shadow-2xs text-gray-900 dark:text-slate-100">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0066FF] dark:text-sky-300 mb-1.5">
-          <span>Talko AI</span>
+          <span>Talko Spark</span>
           <span className="text-gray-400 dark:text-slate-500">·</span>
           <span className="font-normal text-gray-500 dark:text-slate-400">
             Resmî Asistan

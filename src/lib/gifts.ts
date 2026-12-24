@@ -126,7 +126,7 @@ export function formatGiftConversationPreview(record: MessageRecord): string {
   }
   if (record.is_ai_message) {
     const clean = (record.body ?? '').trim();
-    return clean ? `Talko AI: ${clean}` : 'Talko AI';
+    return clean ? `Talko Spark: ${clean}` : 'Talko Spark';
   }
   if (record.message_type === 'voice') {
     return formatVoiceConversationPreview(record.media_duration_ms);

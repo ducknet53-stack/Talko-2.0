@@ -45,7 +45,7 @@ export const TalkoAiFounderPanel: React.FC = () => {
         <div>
           <p className="font-semibold">Yetki Gerekli</p>
           <p className="text-xs mt-1">
-            Talko AI profil fotoğrafı yalnızca yetkili kurucu hesabı tarafından değiştirilebilir.
+            Talko Spark profil fotoğrafı yalnızca yetkili kurucu hesabı tarafından değiştirilebilir.
           </p>
         </div>
       </div>
@@ -91,7 +91,7 @@ export const TalkoAiFounderPanel: React.FC = () => {
     setSelectedFile(null);
     if (inputRef.current) inputRef.current.value = '';
     setSuccess(
-      'Talko AI profil fotoğrafı kaydedildi ve tüm kullanıcılar için anında güncellendi.'
+      'Talko Spark profil fotoğrafı kaydedildi ve tüm kullanıcılar için anında güncellendi.'
     );
   };
 
@@ -111,7 +111,7 @@ export const TalkoAiFounderPanel: React.FC = () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     setPreviewUrl(null);
     setSelectedFile(null);
-    setSuccess('Talko AI varsayılan görsele döndürüldü.');
+    setSuccess('Talko Spark varsayılan görsele döndürüldü.');
   };
 
   return (
@@ -119,10 +119,10 @@ export const TalkoAiFounderPanel: React.FC = () => {
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h2 className="text-base font-bold text-gray-900 dark:text-white">
-            Talko AI Görünümü
+            Talko Spark Görünümü
           </h2>
           <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-            DM, grup sohbeti, sabit Talko AI satırı ve canlı yanıt göstergesinde kullanılan
+            DM, grup sohbeti, sohbet ekranı giriş alanı ve canlı yanıt göstergesinde kullanılan
             aktif profil fotoğrafını yönetin. Kullanıcı profillerini etkilemez.
           </p>
         </div>
@@ -154,19 +154,19 @@ export const TalkoAiFounderPanel: React.FC = () => {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div className="rounded-xl border border-gray-200 dark:border-gray-800 bg-slate-50 dark:bg-gray-800/40 p-4 flex items-center gap-4">
-          <TalkoAiAvatar size="xl" overrideUrl={avatarUrl} />
+          <TalkoAiAvatar size="xl" overrideUrl={avatarUrl ?? undefined} />
           <div className="min-w-0 space-y-1">
             <p className="text-sm font-semibold text-gray-900 dark:text-white">
               Aktif Profil Fotoğrafı
             </p>
             <p className="text-xs text-gray-500 dark:text-gray-400">
-              {avatarUrl ? `Özel görsel · Sürüm ${config?.avatar_version ?? 1}` : 'Varsayılan Talko AI simgesi'}
+              {avatarUrl ? `Özel görsel · Sürüm ${config?.avatar_version ?? 1}` : 'Varsayılan Talko Spark görseli'}
             </p>
           </div>
         </div>
 
         <div className="rounded-xl border border-dashed border-gray-300 dark:border-gray-700 bg-slate-50/70 dark:bg-gray-800/20 p-4 flex items-center gap-4">
-          <TalkoAiAvatar size="xl" overrideUrl={previewUrl ?? avatarUrl} />
+          <TalkoAiAvatar size="xl" overrideUrl={previewUrl ?? avatarUrl ?? undefined} />
           <div className="min-w-0 space-y-1">
             <p className="text-sm font-semibold text-gray-900 dark:text-white">
               {previewUrl ? 'Yeni Görsel Önizleme' : 'Önizleme'}

@@ -221,7 +221,7 @@ export const TalkoAiActionCard: React.FC<TalkoAiActionCardProps> = ({
           </p>
         ) : !canPickGroup ? (
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            Bu anketi paylaşmak için bir grup sohbeti oluşturup oradan @TalkoAI ile çağırabilirsiniz.
+            Bu anketi paylaşmak için bir grup sohbeti oluşturup oradan @TalkoSpark ile çağırabilirsiniz.
           </p>
         ) : confirming ? (
           <div className="flex flex-wrap gap-2">

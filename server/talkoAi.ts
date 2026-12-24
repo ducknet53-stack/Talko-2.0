@@ -1,4 +1,3 @@
-import { GoogleGenAI } from '@google/genai';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Express, Request, Response } from 'express';
 import crypto from 'node:crypto';
@@ -10,7 +9,17 @@ import {
   requireAuthenticatedUser,
 } from './supabaseAdmin.ts';
 
-const DEFAULT_MODEL = (process.env.TALKO_AI_MODEL || 'gemini-helium').trim();
+const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+const DEFAULT_OPENROUTER_MODEL = 'openai/gpt-4o-mini';
+
+function getOpenRouterApiKey(): string {
+  return (process.env.OPENROUTER_API_KEY || '').trim();
+}
+
+function getOpenRouterModel(): string {
+  return (process.env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_MODEL).trim();
+}
+
 const DAILY_QUOTA = Math.max(
   10,
   Number.parseInt(process.env.TALKO_AI_DAILY_LIMIT || '100', 10) || 100
@@ -22,17 +31,26 @@ const AI_ASSETS_BUCKET = 'talko-ai-assets';
 const CHAT_MEDIA_BUCKET = 'chat-media';
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MENTION_RE = /(^|\s)@talkoai\b/i;
+const MENTION_RE = /(^|\s)@(talkoai|talkospark)\b/i;
 
-const VISION_SUPPORTED_PREFIXES = [
-  'gemini-helium',
-  'gemini-4-hydrogen',
-  'gemini-4-neon',
-  'gemini-4-carbon',
-  'gemini-4-argon',
-  'gemini-3.5-flash-lite',
-  'gemini-2.5-',
-  'gemini-3',
+const KNOWN_VISION_MODEL_PATTERNS = [
+  'openai/gpt-4o',
+  'openai/gpt-4.1',
+  'openai/gpt-5',
+  'google/gemini-',
+  'anthropic/claude-3',
+  'anthropic/claude-4',
+  'anthropic/claude-sonnet',
+  'anthropic/claude-opus',
+  'qwen/qwen2.5-vl',
+  'qwen/qwen-2.5-vl',
+  'qwen/qwen3-vl',
+  'meta-llama/llama-3.2-11b-vision',
+  'meta-llama/llama-3.2-90b-vision',
+  'meta-llama/llama-4-',
+  'mistralai/pixtral',
+  'x-ai/grok-2-vision',
+  'x-ai/grok-4',
 ];
 
 const ALLOWED_VISION_MIMES = new Set([
@@ -50,23 +68,194 @@ const ALLOWED_AVATAR_MIMES = new Set([
 
 const rateWindowByUser = new Map<string, number[]>();
 const groupQueueByConv = new Map<string, Promise<void>>();
+const visionCacheByModel = new Map<string, { supported: boolean; expiresAt: number }>();
 
-let cachedGenAi: GoogleGenAI | null = null;
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) return null;
-  if (!cachedGenAi) {
-    cachedGenAi = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
-  }
-  return cachedGenAi;
+function isKnownVisionSlug(modelName: string): boolean {
+  const lower = modelName.trim().toLowerCase();
+  return KNOWN_VISION_MODEL_PATTERNS.some((prefix) => lower.startsWith(prefix));
 }
 
-function modelSupportsVision(modelName: string): boolean {
-  const lower = modelName.trim().toLowerCase();
-  return VISION_SUPPORTED_PREFIXES.some((prefix) => lower.startsWith(prefix));
+/**
+ * Checks whether the configured OpenRouter model accepts image inputs using
+ * OpenRouter's public /models catalog (cached 1h), with pattern fallback.
+ */
+async function checkOpenRouterModelSupportsVision(modelName: string): Promise<boolean> {
+  const key = modelName.trim().toLowerCase();
+  const cached = visionCacheByModel.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.supported;
+  }
+
+  try {
+    const resp = await fetch(`${OPENROUTER_BASE_URL}/models`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (resp.ok) {
+      const json = (await resp.json()) as {
+        data?: Array<{
+          id?: string;
+          architecture?: { input_modalities?: string[]; modality?: string };
+        }>;
+      };
+      const match = (json.data || []).find(
+        (m) => (m.id || '').trim().toLowerCase() === key
+      );
+      if (match) {
+        const inputModalities = match.architecture?.input_modalities || [];
+        const modalityStr = (match.architecture?.modality || '').toLowerCase();
+        const supported =
+          inputModalities.some((mod) => mod.toLowerCase() === 'image') ||
+          modalityStr.includes('image');
+        visionCacheByModel.set(key, {
+          supported,
+          expiresAt: Date.now() + 60 * 60 * 1000,
+        });
+        return supported;
+      }
+    }
+  } catch {
+    // Fallback below if OpenRouter metadata endpoint is temporarily unreachable
+  }
+
+  const fallbackSupported = isKnownVisionSlug(key);
+  visionCacheByModel.set(key, {
+    supported: fallbackSupported,
+    expiresAt: Date.now() + 5 * 60 * 1000,
+  });
+  return fallbackSupported;
+}
+
+type OpenRouterContentPart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string } };
+
+interface OpenRouterMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string | OpenRouterContentPart[];
+}
+
+class OpenRouterApiError extends Error {
+  status: number;
+  rawBody: string;
+
+  constructor(status: number, rawBody: string, message: string) {
+    super(message);
+    this.name = 'OpenRouterApiError';
+    this.status = status;
+    this.rawBody = rawBody;
+  }
+}
+
+async function* streamOpenRouterChat(params: {
+  model: string;
+  messages: OpenRouterMessage[];
+  signal?: AbortSignal;
+}): AsyncGenerator<string, void, void> {
+  const apiKey = getOpenRouterApiKey();
+  if (!apiKey) {
+    throw new OpenRouterApiError(503, 'missing_key', 'OPENROUTER_API_KEY is not configured');
+  }
+
+  const referer = (process.env.OPENROUTER_SITE_URL || process.env.APP_URL || '').trim();
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${apiKey}`,
+    'Content-Type': 'application/json',
+    'X-Title': 'Talko Spark',
+  };
+  if (referer && /^https?:\/\//i.test(referer)) {
+    headers['HTTP-Referer'] = referer;
+  }
+
+  const resp = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model: params.model,
+      messages: params.messages,
+      stream: true,
+    }),
+    signal: params.signal,
+  });
+
+  if (!resp.ok || !resp.body) {
+    const rawBody = await resp.text().catch(() => '');
+    console.error('[TalkoSpark][OpenRouter] HTTP error', {
+      status: resp.status,
+      model: params.model,
+      body: rawBody.slice(0, 1200),
+    });
+    throw new OpenRouterApiError(
+      resp.status,
+      rawBody,
+      `OpenRouter HTTP ${resp.status}`
+    );
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      while (true) {
+        const newlineIdx = buffer.indexOf('\n');
+        if (newlineIdx === -1) break;
+        const rawLine = buffer.slice(0, newlineIdx);
+        buffer = buffer.slice(newlineIdx + 1);
+
+        const line = rawLine.trim();
+        if (!line || line.startsWith(':')) continue;
+        if (!line.startsWith('data:')) continue;
+
+        const dataStr = line.slice(5).trim();
+        if (!dataStr) continue;
+        if (dataStr === '[DONE]') return;
+
+        let parsed: {
+          error?: { message?: string; code?: number | string };
+          choices?: Array<{
+            delta?: { content?: string | Array<{ type?: string; text?: string }> };
+            finish_reason?: string | null;
+          }>;
+        };
+        try {
+          parsed = JSON.parse(dataStr);
+        } catch {
+          continue;
+        }
+
+        if (parsed.error) {
+          console.error('[TalkoSpark][OpenRouter] Stream error payload', {
+            model: params.model,
+            error: parsed.error,
+          });
+          throw new OpenRouterApiError(
+            502,
+            JSON.stringify(parsed.error),
+            parsed.error.message || 'OpenRouter stream error'
+          );
+        }
+
+        const content = parsed.choices?.[0]?.delta?.content;
+        if (typeof content === 'string' && content.length > 0) {
+          yield content;
+        } else if (Array.isArray(content)) {
+          for (const part of content) {
+            if (part?.type === 'text' && typeof part.text === 'string' && part.text) {
+              yield part.text;
+            }
+          }
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 function checkSlidingRateLimit(userId: string): { allowed: boolean; retryAfterSec: number } {
@@ -119,16 +308,16 @@ function buildSystemInstruction(params: {
 
   const scopeNote =
     params.scope === 'group'
-      ? `Şu an "${params.groupTitle || 'Grup Sohbeti'}" adlı grup sohbetinde @TalkoAI ile çağrıldın. Yanıtını tüm grup üyelerinin göreceği şekilde kısa, net, yardımsever ve saygılı tut. Kişisel veya özel bilgi varsayma.`
-      : `Şu an ${params.userName || 'kullanıcı'} ile birebir özel Talko AI sohbetindesin.`;
+      ? `Şu an "${params.groupTitle || 'Grup Sohbeti'}" adlı grup sohbetinde etiketlenerek çağrıldın. Yanıtını tüm grup üyelerinin göreceği şekilde kısa, net, yardımsever ve saygılı tut. Kişisel veya özel bilgi varsayma.`
+      : `Şu an ${params.userName || 'kullanıcı'} ile birebir özel Talko Spark sohbetindesin.`;
 
-  return `Sen Talko AI'sın — Talko sohbet uygulamasının resmi yapay zekâ asistanısın.
+  return `Sen Talko Spark'sın — Talko sohbet uygulamasının resmi yapay zekâ asistanısın.
 
 Karakter ve iletişim:
 - Samimi, arkadaş canlısı, zeki ve doğal bir Türkçe kullan.
 - Gerektiğinde hafif esprili ama her zaman saygılı ol.
 - Bilmediğin, doğrulayamadığın veya erişimin olmayan bilgileri asla uydurma; dürüstçe belirt.
-- Kendine her zaman "Talko AI" olarak hitap et.
+- Kendine her zaman "Talko Spark" olarak hitap et; teknik model veya sağlayıcı isimlerinden bahsetme.
 - Yanıtlarını okunaklı Markdown ile biçimlendir (kalın, italik, başlıklar, listeler, alıntılar, kod blokları ve bağlantılar).
 
 Yetki sınırları:
@@ -279,19 +468,33 @@ function detectImageMagicMime(buffer: Buffer): string | null {
   return null;
 }
 
-function mapGeminiErrorMessage(err: unknown): string {
+function mapAiErrorMessage(err: unknown): string {
+  if (err instanceof OpenRouterApiError) {
+    if (err.status === 429) {
+      return 'Talko Spark şu an yoğunluk veya kota sınırına ulaştı. Lütfen kısa süre sonra tekrar deneyin.';
+    }
+    if (err.status === 401 || err.status === 403) {
+      return 'Talko Spark bağlantı ayarları doğrulanamadı. Lütfen yönetici yapılandırmasını kontrol edin.';
+    }
+    if (err.status === 402) {
+      return 'Talko Spark servis kotası geçici olarak tükendi. Lütfen yönetici ile iletişime geçin.';
+    }
+    if (err.status === 404) {
+      return 'Talko Spark servisi şu anda kullanılamıyor. Lütfen yönetici yapılandırmasını kontrol edin.';
+    }
+    if (err.status === 400 && err.rawBody.toLowerCase().includes('image')) {
+      return 'Talko Spark bu görseli işleyemedi. Lütfen farklı bir görselle tekrar deneyin.';
+    }
+    return 'Talko Spark yanıt üretirken geçici bir hata oluştu. Lütfen tekrar deneyin.';
+  }
+
+  console.error('[TalkoSpark] Unexpected error:', err);
   const msg = err instanceof Error ? err.message : String(err || '');
   const lower = msg.toLowerCase();
-  if (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) {
-    return 'Talko AI yoğunluk veya kota sınırına ulaştı. Lütfen kısa süre sonra tekrar deneyin.';
+  if (lower.includes('görsel') || lower.includes('analiz') || lower.includes('erişim')) {
+    return msg;
   }
-  if (lower.includes('403') || lower.includes('api_key') || lower.includes('permission_denied')) {
-    return 'AI sunucu anahtarı doğrulanamadı. Lütfen yönetici yapılandırmasını kontrol edin.';
-  }
-  if (lower.includes('404') || lower.includes('not_found')) {
-    return `Seçili AI modeli (${DEFAULT_MODEL}) bulunamadı.`;
-  }
-  return 'Talko AI yanıt üretirken geçici bir hata oluştu. Lütfen tekrar deneyin.';
+  return 'Talko Spark yanıt üretirken geçici bir hata oluştu. Lütfen tekrar deneyin.';
 }
 
 async function fetchAuthorizedChatImageAsBase64(params: {
@@ -396,10 +599,12 @@ export function registerTalkoAiRoutes(app: Express): void {
     const quota = await checkDailyQuota(admin, auth.user.id);
     const imageProvider = getImageGenerationProvider();
 
+    const activeModel = getOpenRouterModel();
+    const visionSupported = await checkOpenRouterModelSupportsVision(activeModel);
+
     res.json({
-      configured: Boolean(getGeminiClient()),
-      model: DEFAULT_MODEL,
-      visionSupported: modelSupportsVision(DEFAULT_MODEL),
+      configured: Boolean(getOpenRouterApiKey()),
+      visionSupported,
       imageGenerationAvailable: imageProvider.isConfigured,
       dailyQuotaLimit: DAILY_QUOTA,
       dailyQuotaUsed: quota.used,
@@ -408,7 +613,7 @@ export function registerTalkoAiRoutes(app: Express): void {
     });
   });
 
-  // 2. Özel Talko AI DM (Gerçek SSE Streaming)
+  // 2. Özel Talko Spark DM (Gerçek SSE Streaming)
   app.post('/api/ai/dm/stream', async (req: Request, res: Response) => {
     const auth = await requireAuthenticatedUser(req);
     if (!auth.user) {
@@ -416,13 +621,14 @@ export function registerTalkoAiRoutes(app: Express): void {
       return;
     }
 
-    const ai = getGeminiClient();
-    if (!ai) {
+    if (!getOpenRouterApiKey()) {
       res.status(503).json({
-        error: 'Talko AI servisi için GEMINI_API_KEY sunucuda tanımlı değil.',
+        error: 'Talko Spark servisi şu anda yapılandırılmadı.',
       });
       return;
     }
+
+    const activeModel = getOpenRouterModel();
 
     const rate = checkSlidingRateLimit(auth.user.id);
     if (!rate.allowed) {
@@ -436,7 +642,7 @@ export function registerTalkoAiRoutes(app: Express): void {
     const quota = await checkDailyQuota(admin, auth.user.id);
     if (!quota.allowed) {
       res.status(429).json({
-        error: `Günlük Talko AI kullanım sınırınıza (${DAILY_QUOTA}) ulaştınız.`,
+        error: `Günlük Talko Spark kullanım sınırınıza (${DAILY_QUOTA}) ulaştınız.`,
       });
       return;
     }
@@ -469,9 +675,10 @@ export function registerTalkoAiRoutes(app: Express): void {
 
     let visionPayload: { base64: string; mimeType: string } | null = null;
     if (rawImageBase64) {
-      if (!modelSupportsVision(DEFAULT_MODEL)) {
+      const supportsVision = await checkOpenRouterModelSupportsVision(activeModel);
+      if (!supportsVision) {
         res.status(400).json({
-          error: `Aktif model (${DEFAULT_MODEL}) görsel analizini desteklemiyor.`,
+          error: 'Talko Spark şu an görsel analizini desteklemiyor.',
         });
         return;
       }
@@ -508,7 +715,7 @@ export function registerTalkoAiRoutes(app: Express): void {
         idempotency_key: idempotencyKey,
         scope: 'dm',
         requester_id: auth.user.id,
-        model: DEFAULT_MODEL,
+        model: activeModel,
         status: 'preparing',
       })
       .select('id')
@@ -569,32 +776,42 @@ export function registerTalkoAiRoutes(app: Express): void {
       memories = (memRows || []).map((r) => String(r.content)).filter(Boolean);
     }
 
-    const historyLines = (recentRows || [])
+    const historyMessages: OpenRouterMessage[] = (recentRows || [])
       .slice()
       .reverse()
       .slice(0, -1)
-      .map((r) =>
-        `${r.role === 'assistant' ? 'Talko AI' : 'Kullanıcı'}: ${String(r.body).slice(0, 1200)}`
-      );
+      .map((r) => ({
+        role: r.role === 'assistant' ? 'assistant' : 'user',
+        content: String(r.body || '').slice(0, 2000),
+      }));
 
-    const promptText =
-      historyLines.length > 0
-        ? `Önceki sohbet bağlamı:\n${historyLines.join('\n')}\n\nYeni mesaj:\n${userText || 'Bu görseli inceleyip Türkçe açıklar mısın?'}`
-        : userText || 'Bu görseli inceleyip Türkçe açıklar mısın?';
+    const userPromptText =
+      userText || 'Bu görseli inceleyip Türkçe açıklar mısın?';
 
-    const inputPayload = visionPayload
+    const userContent: string | OpenRouterContentPart[] = visionPayload
       ? [
+          { type: 'text', text: userPromptText },
           {
-            type: 'image' as const,
-            mime_type: visionPayload.mimeType,
-            data: visionPayload.base64,
-          },
-          {
-            type: 'text' as const,
-            text: promptText,
+            type: 'image_url',
+            image_url: {
+              url: `data:${visionPayload.mimeType};base64,${visionPayload.base64}`,
+            },
           },
         ]
-      : promptText;
+      : userPromptText;
+
+    const dmMessages: OpenRouterMessage[] = [
+      {
+        role: 'system',
+        content: buildSystemInstruction({
+          scope: 'dm',
+          userName: profile?.display_name || 'Kullanıcı',
+          memories,
+        }),
+      },
+      ...historyMessages,
+      { role: 'user', content: userContent },
+    ];
 
     // Begin real SSE streaming
     res.status(200);
@@ -606,7 +823,6 @@ export function registerTalkoAiRoutes(app: Express): void {
 
     sendSseEvent(res, 'preparing', {
       requestId,
-      model: DEFAULT_MODEL,
       userMessage: userMsgRow ?? null,
     });
 
@@ -623,9 +839,11 @@ export function registerTalkoAiRoutes(app: Express): void {
     }, 15_000);
     heartbeat.unref?.();
 
+    const abortController = new AbortController();
     res.on('close', () => {
       if (!res.writableEnded) {
         clientClosed = true;
+        abortController.abort();
       }
       clearInterval(heartbeat);
     });
@@ -640,32 +858,18 @@ export function registerTalkoAiRoutes(app: Express): void {
         .update({ status: 'streaming' })
         .eq('id', requestId);
 
-      const stream = await ai.interactions.create({
-        model: DEFAULT_MODEL,
-        input: inputPayload,
-        system_instruction: buildSystemInstruction({
-          scope: 'dm',
-          userName: profile?.display_name || 'Kullanıcı',
-          memories,
-        }),
-        stream: true,
-        store: false,
-      });
-
-      for await (const event of stream) {
-        if (
-          event.event_type === 'step.delta' &&
-          event.delta.type === 'text' &&
-          event.delta.text
-        ) {
-          rawAccumulated += event.delta.text;
-          const visible = stripActionMarkerForStream(rawAccumulated);
-          if (visible.length > sentVisibleLength && !clientClosed) {
-            const delta = visible.slice(sentVisibleLength);
-            sentVisibleLength = visible.length;
-            seq += 1;
-            sendSseEvent(res, 'delta', { requestId, seq, delta });
-          }
+      for await (const deltaText of streamOpenRouterChat({
+        model: activeModel,
+        messages: dmMessages,
+        signal: abortController.signal,
+      })) {
+        rawAccumulated += deltaText;
+        const visible = stripActionMarkerForStream(rawAccumulated);
+        if (visible.length > sentVisibleLength && !clientClosed) {
+          const delta = visible.slice(sentVisibleLength);
+          sentVisibleLength = visible.length;
+          seq += 1;
+          sendSseEvent(res, 'delta', { requestId, seq, delta });
         }
       }
 
@@ -681,7 +885,7 @@ export function registerTalkoAiRoutes(app: Express): void {
           role: 'assistant',
           body: finalBody,
           ai_request_id: requestId,
-          ai_model: DEFAULT_MODEL,
+          ai_model: activeModel,
           ai_metadata: action ? { action } : null,
         })
         .select('*')
@@ -709,7 +913,8 @@ export function registerTalkoAiRoutes(app: Express): void {
         res.end();
       }
     } catch (err) {
-      const friendly = mapGeminiErrorMessage(err);
+      if (clientClosed) return;
+      const friendly = mapAiErrorMessage(err);
       await admin
         .from('talko_ai_requests')
         .update({
@@ -728,7 +933,7 @@ export function registerTalkoAiRoutes(app: Express): void {
     }
   });
 
-  // 3. Grup @TalkoAI (Tekil Üretim + Supabase Realtime Broadcast Streaming)
+  // 3. Grup @TalkoAI / @TalkoSpark (Tekil Üretim + Supabase Realtime Broadcast Streaming)
   app.post('/api/ai/group/invoke', async (req: Request, res: Response) => {
     const auth = await requireAuthenticatedUser(req);
     if (!auth.user) {
@@ -736,13 +941,14 @@ export function registerTalkoAiRoutes(app: Express): void {
       return;
     }
 
-    const ai = getGeminiClient();
-    if (!ai) {
+    if (!getOpenRouterApiKey()) {
       res.status(503).json({
-        error: 'Talko AI servisi için GEMINI_API_KEY sunucuda tanımlı değil.',
+        error: 'Talko Spark servisi şu anda yapılandırılmadı.',
       });
       return;
     }
+
+    const activeModel = getOpenRouterModel();
 
     const body = (req.body || {}) as {
       conversationId?: string;
@@ -787,11 +993,11 @@ export function registerTalkoAiRoutes(app: Express): void {
       ]);
 
     if (!conv?.is_group) {
-      res.status(400).json({ error: '@TalkoAI yalnızca grup sohbetlerinde kullanılabilir.' });
+      res.status(400).json({ error: '@TalkoSpark yalnızca grup sohbetlerinde kullanılabilir.' });
       return;
     }
     if (groupSettings?.ai_enabled === false) {
-      res.status(403).json({ error: 'Bu grupta Talko AI devre dışı bırakılmış.' });
+      res.status(403).json({ error: 'Bu grupta Talko Spark devre dışı bırakılmış.' });
       return;
     }
     if (!triggerMsg || triggerMsg.deleted_at || triggerMsg.is_ai_message) {
@@ -799,11 +1005,11 @@ export function registerTalkoAiRoutes(app: Express): void {
       return;
     }
     if (triggerMsg.sender_id !== auth.user.id) {
-      res.status(403).json({ error: 'Yalnızca kendi gönderdiğiniz @TalkoAI çağrısını tetikleyebilirsiniz.' });
+      res.status(403).json({ error: 'Yalnızca kendi gönderdiğiniz çağrıyı tetikleyebilirsiniz.' });
       return;
     }
     if (!MENTION_RE.test(triggerMsg.body || '')) {
-      res.status(400).json({ error: 'Mesajda @TalkoAI çağrısı bulunmuyor.' });
+      res.status(400).json({ error: 'Mesajda @TalkoAI veya @TalkoSpark çağrısı bulunmuyor.' });
       return;
     }
 
@@ -818,7 +1024,7 @@ export function registerTalkoAiRoutes(app: Express): void {
     const quota = await checkDailyQuota(admin, auth.user.id);
     if (!quota.allowed) {
       res.status(429).json({
-        error: `Günlük Talko AI kullanım sınırınıza (${DAILY_QUOTA}) ulaştınız.`,
+        error: `Günlük Talko Spark kullanım sınırınıza (${DAILY_QUOTA}) ulaştınız.`,
       });
       return;
     }
@@ -833,7 +1039,7 @@ export function registerTalkoAiRoutes(app: Express): void {
         conversation_id: conversationId,
         requester_id: auth.user.id,
         trigger_message_id: triggerMessageId,
-        model: DEFAULT_MODEL,
+        model: activeModel,
         status: 'preparing',
       })
       .select('id')
@@ -860,7 +1066,6 @@ export function registerTalkoAiRoutes(app: Express): void {
     res.status(202).json({
       accepted: true,
       requestId,
-      model: DEFAULT_MODEL,
     });
 
     // Serialize overlapping @TalkoAI calls inside the same group
@@ -901,15 +1106,15 @@ export function registerTalkoAiRoutes(app: Express): void {
           conversationId,
           requestId,
           triggerMessageId,
-          model: DEFAULT_MODEL,
         });
 
         // Securely read attached image ONLY after membership verification
         let visionPayload: { base64: string; mimeType: string } | null = null;
         if (triggerMsg.message_type === 'image' && triggerMsg.media_path) {
-          if (!modelSupportsVision(DEFAULT_MODEL)) {
+          const supportsVision = await checkOpenRouterModelSupportsVision(activeModel);
+          if (!supportsVision) {
             throw new Error(
-              `Aktif model (${DEFAULT_MODEL}) görsel analizini desteklemiyor.`
+              'Talko Spark şu an görsel analizini desteklemiyor.'
             );
           }
           const imgRes = await fetchAuthorizedChatImageAsBase64({
@@ -969,7 +1174,7 @@ export function registerTalkoAiRoutes(app: Express): void {
           .filter((m) => !m.deleted_at && m.id !== triggerMessageId)
           .map((m) => {
             const label = m.is_ai_message
-              ? 'Talko AI'
+              ? 'Talko Spark'
               : nameById.get(m.sender_id) || 'Üye';
             const snippet =
               m.message_type === 'image'
@@ -990,34 +1195,35 @@ export function registerTalkoAiRoutes(app: Express): void {
           .filter(Boolean)
           .join('\n\n');
 
-        const inputPayload = visionPayload
+        const userContent: string | OpenRouterContentPart[] = visionPayload
           ? [
+              { type: 'text', text: promptText },
               {
-                type: 'image' as const,
-                mime_type: visionPayload.mimeType,
-                data: visionPayload.base64,
+                type: 'image_url',
+                image_url: {
+                  url: `data:${visionPayload.mimeType};base64,${visionPayload.base64}`,
+                },
               },
-              { type: 'text' as const, text: promptText },
             ]
           : promptText;
+
+        const groupMessages: OpenRouterMessage[] = [
+          {
+            role: 'system',
+            content: buildSystemInstruction({
+              scope: 'group',
+              userName: callerName,
+              groupTitle: conv.title,
+              memories: groupMemories,
+            }),
+          },
+          { role: 'user', content: userContent },
+        ];
 
         await admin
           .from('talko_ai_requests')
           .update({ status: 'streaming' })
           .eq('id', requestId);
-
-        const stream = await ai.interactions.create({
-          model: DEFAULT_MODEL,
-          input: inputPayload,
-          system_instruction: buildSystemInstruction({
-            scope: 'group',
-            userName: callerName,
-            groupTitle: conv.title,
-            memories: groupMemories,
-          }),
-          stream: true,
-          store: false,
-        });
 
         let rawAccumulated = '';
         let sentVisibleLength = 0;
@@ -1025,30 +1231,27 @@ export function registerTalkoAiRoutes(app: Express): void {
         let seq = 0;
         let lastFlushAt = 0;
 
-        for await (const event of stream) {
-          if (
-            event.event_type === 'step.delta' &&
-            event.delta.type === 'text' &&
-            event.delta.text
-          ) {
-            rawAccumulated += event.delta.text;
-            const visible = stripActionMarkerForStream(rawAccumulated);
-            if (visible.length > sentVisibleLength) {
-              pendingDelta += visible.slice(sentVisibleLength);
-              sentVisibleLength = visible.length;
-              const now = Date.now();
-              if (now - lastFlushAt >= 90 || pendingDelta.length >= 48) {
-                seq += 1;
-                await sendBroadcast('ai_stream', {
-                  phase: 'delta',
-                  conversationId,
-                  requestId,
-                  seq,
-                  delta: pendingDelta,
-                });
-                pendingDelta = '';
-                lastFlushAt = now;
-              }
+        for await (const deltaText of streamOpenRouterChat({
+          model: activeModel,
+          messages: groupMessages,
+        })) {
+          rawAccumulated += deltaText;
+          const visible = stripActionMarkerForStream(rawAccumulated);
+          if (visible.length > sentVisibleLength) {
+            pendingDelta += visible.slice(sentVisibleLength);
+            sentVisibleLength = visible.length;
+            const now = Date.now();
+            if (now - lastFlushAt >= 90 || pendingDelta.length >= 48) {
+              seq += 1;
+              await sendBroadcast('ai_stream', {
+                phase: 'delta',
+                conversationId,
+                requestId,
+                seq,
+                delta: pendingDelta,
+              });
+              pendingDelta = '';
+              lastFlushAt = now;
             }
           }
         }
@@ -1079,7 +1282,7 @@ export function registerTalkoAiRoutes(app: Express): void {
             message_type: 'text',
             is_ai_message: true,
             ai_request_id: requestId,
-            ai_model: DEFAULT_MODEL,
+            ai_model: activeModel,
             ai_metadata: action ? { action, triggerMessageId } : { triggerMessageId },
           })
           .select('*')
@@ -1106,10 +1309,7 @@ export function registerTalkoAiRoutes(app: Express): void {
           message: savedMsg,
         });
       } catch (err) {
-        const friendly =
-          err instanceof Error && !err.message.includes('fetch')
-            ? mapGeminiErrorMessage(err)
-            : 'Talko AI yanıt üretirken geçici bir hata oluştu.';
+        const friendly = mapAiErrorMessage(err);
         await admin
           .from('talko_ai_requests')
           .update({
@@ -1171,7 +1371,7 @@ export function registerTalkoAiRoutes(app: Express): void {
     }
     if (!isFounderUser(auth.user)) {
       res.status(403).json({
-        error: 'Talko AI profil fotoğrafını yalnızca yetkili kurucu değiştirebilir.',
+        error: 'Talko Spark profil fotoğrafını yalnızca yetkili kurucu değiştirebilir.',
       });
       return;
     }
@@ -1279,7 +1479,7 @@ export function registerTalkoAiRoutes(app: Express): void {
     }
     if (!isFounderUser(auth.user)) {
       res.status(403).json({
-        error: 'Talko AI profil fotoğrafını yalnızca yetkili kurucu sıfırlayabilir.',
+        error: 'Talko Spark profil fotoğrafını yalnızca yetkili kurucu sıfırlayabilir.',
       });
       return;
     }

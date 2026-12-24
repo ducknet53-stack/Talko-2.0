@@ -10,7 +10,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useTalkoAi } from '../contexts/TalkoAiContext';
 import { ALLOWED_IMAGE_ACCEPT, validateImageFile } from '../lib/media';
 import { formatMessageTime } from '../lib/messages';
 import {
@@ -49,7 +48,6 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
   onBackMobile,
   onProfileBioApplied,
 }) => {
-  const { status } = useTalkoAi();
   const [messages, setMessages] = useState<TalkoAiDmMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -225,7 +223,7 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
 
   return (
     <section
-      aria-label="Talko AI Sohbeti"
+      aria-label="Talko Spark Sohbeti"
       className="flex flex-col h-full min-h-0 bg-slate-50 dark:bg-gray-950"
     >
       {/* Header */}
@@ -242,10 +240,10 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
           <TalkoAiAvatar size="md" />
           <div className="min-w-0">
             <h1 className="text-sm font-semibold text-gray-900 dark:text-white truncate">
-              Talko AI
+              Talko Spark
             </h1>
             <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-              Resmî Asistan · {status?.model || 'gemini-helium'}
+              Resmî Asistan
             </p>
           </div>
         </div>
@@ -265,7 +263,7 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setConfirmClear(true)}
-              aria-label="Talko AI sohbetini temizle"
+              aria-label="Talko Spark sohbetini temizle"
               title="Geçmişi temizle"
               className="min-w-[44px] min-h-[44px] rounded-xl text-gray-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center justify-center cursor-pointer"
             >
@@ -281,7 +279,7 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
           {confirmClear && (
             <div className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-red-700 dark:text-red-300">
-                Talko AI özel sohbet geçmişiniz silinsin mi?
+                Talko Spark özel sohbet geçmişiniz silinsin mi?
               </span>
               <div className="flex gap-2">
                 <button
@@ -316,14 +314,14 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
           {loading ? (
             <div className="py-16 flex flex-col items-center justify-center gap-2 text-gray-500">
               <Loader2 className="w-5 h-5 animate-spin text-[#0066FF]" />
-              <span className="text-xs">Talko AI hazırlanıyor...</span>
+              <span className="text-xs">Talko Spark hazırlanıyor...</span>
             </div>
           ) : messages.length === 0 && streamPhase === 'idle' ? (
             <div className="py-10 sm:py-14 flex flex-col items-center text-center space-y-4">
               <TalkoAiAvatar size="xl" />
               <div className="space-y-1 max-w-md">
                 <h2 className="text-lg font-bold text-gray-900 dark:text-white">
-                  Merhaba, ben Talko AI
+                  Merhaba, ben Talko Spark
                 </h2>
                 <p className="text-sm text-gray-600 dark:text-gray-400">
                   Doğal sohbet edebilir, fotoğraf inceletebilir, kod veya metin yazdırabilir,
@@ -489,7 +487,7 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
               }
             }}
             disabled={streamPhase !== 'idle'}
-            placeholder="Talko AI'ye bir şey sor veya görsel ekle..."
+            placeholder="Talko Spark'a bir şey sor veya görsel ekle..."
             className="flex-1 min-w-0 min-h-[44px] max-h-32 bg-gray-100 dark:bg-gray-800 rounded-2xl px-4 py-2.5 text-[15px] text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-[#0066FF] resize-none"
           />
           <button

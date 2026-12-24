@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Bot } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { useTalkoAi } from '../contexts/TalkoAiContext';
+
+export const DEFAULT_TALKO_SPARK_AVATAR_URL = '/assets/talko-spark.png';
 
 interface TalkoAiAvatarProps {
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
@@ -25,8 +27,9 @@ const ICON_CLASSES: Record<NonNullable<TalkoAiAvatarProps['size']>, string> = {
 };
 
 /**
- * Renders the single globally active Talko AI avatar from database config
- * with graceful fallback if unset or failed to load.
+ * Renders the Talko Spark avatar independently from user profile photos.
+ * Uses Founder-configured avatar if set, otherwise /assets/talko-spark.png,
+ * and falls back cleanly to a minimal brand icon if no image file is present.
  */
 export const TalkoAiAvatar: React.FC<TalkoAiAvatarProps> = ({
   size = 'md',
@@ -34,7 +37,10 @@ export const TalkoAiAvatar: React.FC<TalkoAiAvatarProps> = ({
   className = '',
 }) => {
   const { avatarUrl } = useTalkoAi();
-  const effectiveUrl = overrideUrl !== undefined ? overrideUrl : avatarUrl;
+  const effectiveUrl =
+    overrideUrl !== undefined
+      ? overrideUrl
+      : avatarUrl || DEFAULT_TALKO_SPARK_AVATAR_URL;
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
@@ -48,13 +54,13 @@ export const TalkoAiAvatar: React.FC<TalkoAiAvatarProps> = ({
       {effectiveUrl && !imgFailed ? (
         <img
           src={effectiveUrl}
-          alt="Talko AI"
+          alt="Talko Spark"
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
           className="w-full h-full object-cover"
         />
       ) : (
-        <Bot className={ICON_CLASSES[size]} aria-hidden="true" />
+        <Sparkles className={ICON_CLASSES[size]} aria-hidden="true" />
       )}
     </div>
   );

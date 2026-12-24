@@ -2030,7 +2030,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 const showGroupAvatar =
                   showGroupSenderColumn && (isAiMessage || isLastInCluster);
                 const senderLabel = isAiMessage
-                  ? 'Talko AI'
+                  ? 'Talko Spark'
                   : groupSender?.displayName ||
                     (groupSender?.username ? `@${groupSender.username}` : 'Grup Üyesi');
                 const isMenuOpen = messageMenuState?.messageId === msg.id;
@@ -2292,7 +2292,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                         ) : isAiMessage ? (
                           <div className="space-y-1.5">
                             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0066FF] dark:text-sky-300">
-                              <span>Talko AI</span>
+                              <span>Talko Spark</span>
                               <span className="text-gray-400 dark:text-slate-500">·</span>
                               <span className="font-normal text-gray-500 dark:text-slate-400">
                                 Resmî Asistan

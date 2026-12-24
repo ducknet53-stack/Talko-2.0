@@ -7,7 +7,7 @@ import type {
 } from '../types/talko';
 import { supabase } from './supabase';
 
-const TALKO_AI_MENTION_RE = /(^|\s)@talkoai\b/i;
+const TALKO_AI_MENTION_RE = /(^|\s)@(talkoai|talkospark)\b/i;
 
 export function hasTalkoAiMention(text?: string | null): boolean {
   if (!text) return false;
@@ -140,7 +140,7 @@ export async function fetchTalkoAiDmMessages(
       return {
         messages: [],
         error:
-          'Talko AI 2.0 veritabanı migration dosyası henüz uygulanmamış. Lütfen supabase/migrations/20261224_talko_ai_2_0.sql betiğini çalıştırın.',
+          'Talko Spark veritabanı migration dosyası henüz uygulanmamış. Lütfen supabase/migrations/20261224_talko_ai_2_0.sql betiğini çalıştırın.',
       };
     }
     return { messages: [], error: 'Sohbet geçmişi yüklenemedi.' };
@@ -202,12 +202,12 @@ export async function streamTalkoAiDmMessage(params: {
     });
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') return;
-    params.onError?.('Talko AI sunucusuna ulaşılamadı. Bağlantınızı kontrol edin.');
+    params.onError?.('Talko Spark sunucusuna ulaşılamadı. Bağlantınızı kontrol edin.');
     return;
   }
 
   if (!response.ok || !response.body) {
-    let message = 'Talko AI yanıt veremedi.';
+    let message = 'Talko Spark yanıt veremedi.';
     try {
       const json = (await response.json()) as { error?: string };
       if (json?.error) message = json.error;
@@ -311,12 +311,12 @@ export async function invokeGroupTalkoAi(params: {
       const json = (await res.json().catch(() => ({}))) as { error?: string };
       return {
         ok: false,
-        error: json.error || 'Talko AI çağrısı başlatılamadı.',
+        error: json.error || 'Talko Spark çağrısı başlatılamadı.',
       };
     }
     return { ok: true };
   } catch {
-    return { ok: false, error: 'Talko AI sunucusuna ulaşılamadı.' };
+    return { ok: false, error: 'Talko Spark sunucusuna ulaşılamadı.' };
   }
 }
 

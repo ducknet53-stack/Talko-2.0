@@ -614,7 +614,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       ? [
           {
             id: 'talko-ai' as AdminTab,
-            label: 'Talko AI Görünümü',
+            label: 'Talko Spark Görünümü',
             icon: <Bot className="w-4 h-4" />,
           },
         ]
@@ -641,12 +641,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </span>
             <div className="min-w-0">
               <h1 className="font-display text-sm sm:text-base font-bold text-gray-900 dark:text-white truncate">
-                {isAdmin ? 'Yönetici Paneli' : 'Talko AI Görünümü'}
+                {isAdmin ? 'Yönetici Paneli' : 'Talko Spark Görünümü'}
               </h1>
               <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate hidden sm:block">
                 {isAdmin
                   ? 'Tam yetkili sistem, rozet, moderatör atama ve güvenlik yönetimi'
-                  : 'Kurucu yetkisiyle küresel Talko AI profil fotoğrafı yönetimi'}
+                  : 'Kurucu yetkisiyle küresel Talko Spark profil fotoğrafı yönetimi'}
               </p>
             </div>
           </div>

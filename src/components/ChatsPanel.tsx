@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import {
   AlertCircle,
-  Bot,
+  ChevronRight,
   Loader2,
   Megaphone,
   MessageCircle,
@@ -11,6 +11,7 @@ import {
   Shield,
   ShieldCheck,
   Snowflake,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { sortChatsByLatest } from '../lib/messages';
@@ -88,12 +89,6 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
     onOpenFounderAiPanel,
   }) => {
     const normalizedQuery = searchQuery.trim().toLocaleLowerCase('tr-TR');
-    const showPinnedTalkoAi =
-      Boolean(onSelectTalkoAi) &&
-      (!normalizedQuery ||
-        'talko ai'.includes(normalizedQuery) ||
-        'yapay zeka'.includes(normalizedQuery) ||
-        'asistan'.includes(normalizedQuery));
     const sortedChats = useMemo(() => sortChatsByLatest(chats), [chats]);
     const filteredChats = useMemo(
       () =>
@@ -164,12 +159,12 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
               <button
                 type="button"
                 onClick={onOpenFounderAiPanel}
-                aria-label="Talko AI Görünümü"
-                title="Talko AI Görünümü"
+                aria-label="Talko Spark Görünümü"
+                title="Talko Spark Görünümü"
                 className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Bot className="w-3.5 h-3.5 shrink-0" />
-                <span>AI</span>
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Spark</span>
               </button>
             )}
 
@@ -263,44 +258,54 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
           </div>
         </div>
 
-        {/* Scrollable Chat List */}
-        <div className="flex-1 min-h-0 overflow-y-auto talko-scroll p-2.5 space-y-2">
-          {showPinnedTalkoAi && onSelectTalkoAi && (
+        {/* Dedicated Talko Spark Entry Area (separate from the chat list) */}
+        {onSelectTalkoAi && (
+          <div className="px-4 py-2.5 shrink-0 border-b border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900">
             <button
               type="button"
               onClick={onSelectTalkoAi}
-              className={`w-full flex items-center gap-3 p-3 rounded-xl transition-colors text-left min-w-0 cursor-pointer border ${
+              aria-label="Talko Spark sohbetini aç"
+              className={`w-full flex items-center gap-3 p-2.5 rounded-2xl border transition-all text-left min-w-0 cursor-pointer group ${
                 isTalkoAiSelected
-                  ? 'bg-blue-50 dark:bg-blue-950/50 border-[#0066FF]/40'
-                  : 'bg-blue-50/40 dark:bg-blue-950/20 border-blue-100/80 dark:border-blue-900/40 hover:bg-blue-50 dark:hover:bg-blue-950/35'
+                  ? 'bg-blue-50 dark:bg-blue-950/50 border-[#0066FF]/40 shadow-2xs'
+                  : 'bg-slate-50/90 dark:bg-gray-800/50 border-gray-200/80 dark:border-gray-700/70 hover:bg-blue-50/70 dark:hover:bg-blue-950/30 hover:border-[#0066FF]/30'
               }`}
             >
-              <TalkoAiAvatar size="lg" />
+              <TalkoAiAvatar
+                size="md"
+                className="ring-2 ring-[#0066FF]/20 dark:ring-blue-400/25 group-hover:scale-[1.03] transition-transform"
+              />
               <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between gap-2 mb-0.5 min-w-0">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <p
-                      className={`font-semibold text-sm truncate ${
-                        isTalkoAiSelected
-                          ? 'text-[#0066FF] dark:text-blue-300'
-                          : 'text-gray-900 dark:text-gray-100'
-                      }`}
-                    >
-                      Talko AI
-                    </p>
-                    <OfficialBadge isOfficial size="xs" />
-                  </div>
-                  <span className="text-[10px] font-semibold text-[#0066FF] dark:text-sky-300 shrink-0">
-                    Sabit
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={`font-display font-semibold text-sm truncate ${
+                      isTalkoAiSelected
+                        ? 'text-[#0066FF] dark:text-blue-300'
+                        : 'text-gray-900 dark:text-white'
+                    }`}
+                  >
+                    Talko Spark
                   </span>
+                  <OfficialBadge isOfficial size="xs" />
                 </div>
-                <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                  Resmî yapay zekâ asistanı · @TalkoAI
+                <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
+                  Resmî Asistan · Sohbeti başlat
                 </p>
               </div>
+              <ChevronRight
+                className={`w-4 h-4 shrink-0 transition-transform group-hover:translate-x-0.5 ${
+                  isTalkoAiSelected
+                    ? 'text-[#0066FF] dark:text-blue-300'
+                    : 'text-gray-400 dark:text-gray-500'
+                }`}
+                aria-hidden="true"
+              />
             </button>
-          )}
+          </div>
+        )}
 
+        {/* Scrollable Chat List */}
+        <div className="flex-1 min-h-0 overflow-y-auto talko-scroll p-2.5 space-y-2">
           {loading && chats.length === 0 ? (
             <div className="py-10 flex flex-col items-center justify-center gap-2 text-gray-500 dark:text-gray-400">
               <Loader2 className="w-5 h-5 animate-spin text-[#0066FF] dark:text-blue-400" />
