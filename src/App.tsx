@@ -12,11 +12,13 @@ import { ModeratorPanel } from './components/ModeratorPanel';
 import { MobileBottomNav, SidebarTabSwitcher } from './components/Navigation';
 import { OfficialAnnouncementPanel } from './components/OfficialAnnouncementPanel';
 import { OwnProfileModal } from './components/OwnProfileModal';
+import { TalkoAiWorkspace } from './components/TalkoAiWorkspace';
 import { TalkoLogo } from './components/TalkoLogo';
 import { UserProfileCardModal } from './components/UserProfileCardModal';
 import { UsersPanel } from './components/UsersPanel';
 import { WinterFestivalModal } from './components/WinterFestivalModal';
 import { MuseIdentityContext } from './contexts/MuseIdentityContext';
+import { TalkoAiProvider } from './contexts/TalkoAiContext';
 import { isVerifiedOfficialSession } from './lib/announcements';
 import {
   MUSE_EMAIL,
@@ -104,6 +106,12 @@ import {
   formatVoiceConversationPreview,
 } from './lib/voiceMedia';
 import { stopAllVoicePlayback } from './lib/voicePlaybackBus';
+import {
+  fetchIsTalkoAiFounderRpc,
+  fetchTalkoAiStatus,
+  hasTalkoAiMention,
+  invokeGroupTalkoAi,
+} from './lib/talkoAi';
 import type { VoiceDraftClip } from './components/VoiceRecorderControl';
 import type {
   ActiveTab,
@@ -114,6 +122,7 @@ import type {
   ConversationParticipantReceipt,
   ConversationWallpaper,
   EquippedWinterCosmetics,
+  GroupAiStreamState,
   MessageRecord,
   ModalKind,
   MyModerationStatus,
@@ -311,6 +320,11 @@ export default function App() {
   const [museDmTypingExpiresAt, setMuseDmTypingExpiresAt] = useState<
     number | null
   >(null);
+  const [talkoAiOpen, setTalkoAiOpen] = useState(false);
+  const [isTalkoAiFounder, setIsTalkoAiFounder] = useState(false);
+  const [groupAiStreamsByConv, setGroupAiStreamsByConv] = useState<
+    Record<string, GroupAiStreamState>
+  >({});
   const [nowTick, setNowTick] = useState(() => new Date());
 
   const [moderationStatus, setModerationStatus] =
@@ -1196,6 +1210,21 @@ export default function App() {
                 senderId: hydratedRecord.sender_id,
                 currentUserId: userId,
                 isDeleted: Boolean(hydratedRecord.deleted_at),
+              });
+            }
+
+            if (
+              hydratedRecord.is_ai_message &&
+              hydratedRecord.ai_request_id
+            ) {
+              setGroupAiStreamsByConv((prev) => {
+                const current = prev[hydratedRecord.conversation_id];
+                if (!current || current.requestId !== hydratedRecord.ai_request_id) {
+                  return prev;
+                }
+                const next = { ...prev };
+                delete next[hydratedRecord.conversation_id];
+                return next;
               });
             }
 
@@ -2115,12 +2144,169 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [typingUsersById]);
 
+  // Resolve single-founder Talko AI appearance permission (enforced again server/DB-side)
+  useEffect(() => {
+    const userId = session?.user?.id ?? null;
+    if (!userId) {
+      setIsTalkoAiFounder(false);
+      return;
+    }
+    let active = true;
+    void (async () => {
+      const [rpcFounder, apiStatus] = await Promise.all([
+        fetchIsTalkoAiFounderRpc(),
+        fetchTalkoAiStatus(),
+      ]);
+      if (!active) return;
+      setIsTalkoAiFounder(Boolean(rpcFounder || apiStatus?.isFounder));
+    })();
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id]);
+
+  // Subscribe to isolated Talko AI group Realtime Broadcast stream (3-phase live typing + deltas)
+  useEffect(() => {
+    const userId = session?.user?.id ?? null;
+    if (
+      !supabase ||
+      !userId ||
+      workspaceMode !== 'group' ||
+      !activeConversationId
+    ) {
+      return;
+    }
+
+    const client = supabase;
+    const convId = activeConversationId;
+    const streamChannel = client.channel(`talko-ai-stream:${convId}`);
+
+    streamChannel
+      .on('broadcast', { event: 'ai_stream' }, ({ payload }) => {
+        const data = payload as {
+          conversationId?: string;
+          requestId?: string;
+          phase?: 'preparing' | 'delta' | 'completed' | 'error';
+          seq?: number;
+          delta?: string;
+          error?: string;
+          message?: MessageRecord | null;
+        } | null;
+
+        if (!data || !data.requestId || data.conversationId !== convId) {
+          return;
+        }
+
+        const requestId = data.requestId;
+
+        if (data.phase === 'preparing') {
+          setGroupAiStreamsByConv((prev) => ({
+            ...prev,
+            [convId]: {
+              conversationId: convId,
+              requestId,
+              phase: 'preparing',
+              text: '',
+              lastSeq: 0,
+              updatedAt: Date.now(),
+            },
+          }));
+          return;
+        }
+
+        if (data.phase === 'delta') {
+          const seq = Number(data.seq ?? 0);
+          const delta = typeof data.delta === 'string' ? data.delta : '';
+          if (!delta) return;
+          setGroupAiStreamsByConv((prev) => {
+            const current = prev[convId];
+            if (current && current.requestId === requestId && seq <= current.lastSeq) {
+              return prev;
+            }
+            const baseText =
+              current && current.requestId === requestId ? current.text : '';
+            return {
+              ...prev,
+              [convId]: {
+                conversationId: convId,
+                requestId,
+                phase: 'streaming',
+                text: baseText + delta,
+                lastSeq: seq,
+                updatedAt: Date.now(),
+              },
+            };
+          });
+          return;
+        }
+
+        if (data.phase === 'completed') {
+          if (data.message && data.message.id) {
+            const completedItem = mapMessageRecordToItem(data.message, userId);
+            if (activeConversationIdRef.current === convId) {
+              setActiveMessages((prev) =>
+                mergeAndSortMessages([...prev, completedItem])
+              );
+            }
+            const previewText = formatGiftConversationPreview(data.message);
+            setConversations((prev) =>
+              sortChatsByLatest(
+                prev.map((c) =>
+                  c.id === convId
+                    ? {
+                        ...c,
+                        lastMessagePreview: previewText,
+                        lastMessageAt: formatChatListTime(
+                          data.message!.created_at
+                        ),
+                        lastMessageAtIso: data.message!.created_at,
+                      }
+                    : c
+                )
+              )
+            );
+          }
+          setGroupAiStreamsByConv((prev) => {
+            const current = prev[convId];
+            if (!current || current.requestId !== requestId) return prev;
+            const next = { ...prev };
+            delete next[convId];
+            return next;
+          });
+          return;
+        }
+
+        if (data.phase === 'error') {
+          setGroupAiStreamsByConv((prev) => ({
+            ...prev,
+            [convId]: {
+              conversationId: convId,
+              requestId,
+              phase: 'error',
+              text: '',
+              lastSeq: prev[convId]?.lastSeq ?? 0,
+              error: data.error || 'Talko AI yanıtı üretilirken hata oluştu.',
+              updatedAt: Date.now(),
+            },
+          }));
+        }
+      })
+      .subscribe();
+
+    return () => {
+      void client.removeChannel(streamChannel);
+    };
+  }, [activeConversationId, session?.user?.id, workspaceMode]);
+
   // Resolve verified Muse account UUID via read-only RPC (no email leak)
   useEffect(() => {
     const userId = session?.user?.id ?? null;
     if (!userId) {
       setMuseUserId(null);
       setMuseDmTypingExpiresAt(null);
+      setIsTalkoAiFounder(false);
+      setTalkoAiOpen(false);
+      setGroupAiStreamsByConv({});
       return;
     }
 
@@ -2309,6 +2495,9 @@ export default function App() {
       saveActiveChatSession(session.user.id, null, null);
     }
     setMuseDmTypingExpiresAt(null);
+    setTalkoAiOpen(false);
+    setIsTalkoAiFounder(false);
+    setGroupAiStreamsByConv({});
     stopAllVoicePlayback();
     evictVoiceSignedUrlCache();
     await clearAllVoiceCache();
@@ -2326,6 +2515,7 @@ export default function App() {
       if (!userId) return;
 
       userSelectedChatRef.current = true;
+      setTalkoAiOpen(false);
       chatSelectionSeqRef.current += 1;
       historyLoadSeqRef.current += 1;
       olderLoadSeqRef.current += 1;
@@ -2409,6 +2599,7 @@ export default function App() {
     async (user: UserDirectoryItem | null) => {
       const userId = session?.user?.id;
       userSelectedChatRef.current = true;
+      setTalkoAiOpen(false);
       const selectionSeq = ++chatSelectionSeqRef.current;
       historyLoadSeqRef.current += 1;
       olderLoadSeqRef.current += 1;
@@ -2509,6 +2700,7 @@ export default function App() {
         selectedUserRef.current?.id === user.id
       ) {
         setSelectedUser(user);
+        setTalkoAiOpen(false);
         setActiveTab('chats');
         mobileRightOpenRef.current = true;
         setMobileRightOpen(true);
@@ -2700,6 +2892,32 @@ export default function App() {
       );
 
       void refreshConversations();
+
+      const targetConvIsGroup =
+        conversations.find((c) => c.id === message.conversation_id)?.isGroup ??
+        workspaceModeRef.current === 'group';
+      if (targetConvIsGroup && hasTalkoAiMention(message.body)) {
+        void invokeGroupTalkoAi({
+          conversationId: message.conversation_id,
+          triggerMessageId: message.id,
+        }).then((aiRes) => {
+          if (!aiRes.ok && aiRes.error) {
+            setGroupAiStreamsByConv((prev) => ({
+              ...prev,
+              [message.conversation_id]: {
+                conversationId: message.conversation_id,
+                requestId: `err-${message.id}`,
+                phase: 'error',
+                text: '',
+                lastSeq: 0,
+                error: aiRes.error || 'Talko AI çağrısı başlatılamadı.',
+                updatedAt: Date.now(),
+              },
+            }));
+          }
+        });
+      }
+
       return true;
     },
     [
@@ -2870,6 +3088,32 @@ export default function App() {
       );
 
       void refreshConversations();
+
+      const imageConvIsGroup =
+        conversations.find((c) => c.id === message.conversation_id)?.isGroup ??
+        workspaceModeRef.current === 'group';
+      if (imageConvIsGroup && hasTalkoAiMention(message.body)) {
+        void invokeGroupTalkoAi({
+          conversationId: message.conversation_id,
+          triggerMessageId: message.id,
+        }).then((aiRes) => {
+          if (!aiRes.ok && aiRes.error) {
+            setGroupAiStreamsByConv((prev) => ({
+              ...prev,
+              [message.conversation_id]: {
+                conversationId: message.conversation_id,
+                requestId: `err-${message.id}`,
+                phase: 'error',
+                text: '',
+                lastSeq: 0,
+                error: aiRes.error || 'Talko AI çağrısı başlatılamadı.',
+                updatedAt: Date.now(),
+              },
+            }));
+          }
+        });
+      }
+
       return true;
     },
     [
@@ -3159,6 +3403,7 @@ export default function App() {
       }
 
       userSelectedChatRef.current = true;
+      setTalkoAiOpen(false);
       chatSelectionSeqRef.current += 1;
       historyLoadSeqRef.current += 1;
       olderLoadSeqRef.current += 1;
@@ -3620,15 +3865,19 @@ export default function App() {
     );
   }
 
-  if (staffPanelOpen && effectiveUserRole === 'admin') {
+  if (staffPanelOpen && (effectiveUserRole === 'admin' || isTalkoAiFounder)) {
     return (
-      <AdminPanel
-        currentUserId={session.user.id}
-        currentRole={effectiveUserRole}
-        verifiedBadgeUrl={verifiedBadgeUrl}
-        onClose={() => setStaffPanelOpen(false)}
-        onModerationMutated={handleModerationMutated}
-      />
+      <TalkoAiProvider userId={session.user.id}>
+        <AdminPanel
+          currentUserId={session.user.id}
+          currentRole={effectiveUserRole}
+          verifiedBadgeUrl={verifiedBadgeUrl}
+          isTalkoAiFounder={isTalkoAiFounder}
+          initialTab={effectiveUserRole === 'admin' ? 'users' : 'talko-ai'}
+          onClose={() => setStaffPanelOpen(false)}
+          onModerationMutated={handleModerationMutated}
+        />
+      </TalkoAiProvider>
     );
   }
 
@@ -3718,6 +3967,7 @@ export default function App() {
     winterFestivalState?.event?.status === 'active';
 
   return (
+    <TalkoAiProvider userId={session.user.id}>
     <MuseIdentityContext.Provider value={museUserId}>
     <div className="h-dvh w-full flex overflow-hidden bg-slate-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100 transition-colors">
       {/* Left Sidebar: 2-Tab Navigation (Sohbetler & Kullanıcılar) */}
@@ -3760,6 +4010,17 @@ export default function App() {
                   : undefined
               }
               onSelectChat={(chat) => void handleSelectChat(chat)}
+              isTalkoAiSelected={talkoAiOpen}
+              onSelectTalkoAi={() => {
+                setTalkoAiOpen(true);
+                setSendError(null);
+                mobileRightOpenRef.current = true;
+                setMobileRightOpen(true);
+              }}
+              isTalkoAiFounder={isTalkoAiFounder}
+              onOpenFounderAiPanel={
+                isTalkoAiFounder ? () => setStaffPanelOpen(true) : undefined
+              }
             />
           ) : (
             <UsersPanel
@@ -3804,10 +4065,33 @@ export default function App() {
           mobileRightOpen ? 'flex' : 'hidden md:flex'
         }`}
       >
+        {talkoAiOpen ? (
+          <TalkoAiWorkspace
+            userId={session.user.id}
+            availableGroups={conversations.filter((c) => c.isGroup)}
+            onBackMobile={() => setMobileRightOpen(false)}
+            onProfileBioApplied={(newBio) => {
+              setOwnProfile((prev) =>
+                prev ? { ...prev, about: newBio } : prev
+              );
+            }}
+          />
+        ) : (
         <ChatWorkspace
           mode={workspaceMode}
           hasTarget={hasActiveTarget}
           currentUserId={session.user.id}
+          groupAiStream={
+            workspaceMode === 'group' && activeConversationId
+              ? (groupAiStreamsByConv[activeConversationId] ?? null)
+              : null
+          }
+          availableGroups={conversations.filter((c) => c.isGroup)}
+          onProfileBioApplied={(newBio) => {
+            setOwnProfile((prev) =>
+              prev ? { ...prev, about: newBio } : prev
+            );
+          }}
           targetKey={resolvedTargetKey}
           targetUserId={activeTargetUserId}
           targetTitle={resolvedTargetTitle}
@@ -3879,6 +4163,7 @@ export default function App() {
           onBackMobile={() => setMobileRightOpen(false)}
           onOpenUsers={() => handleTabChange('users')}
         />
+        )}
       </main>
 
       <MobileBottomNav
@@ -4036,5 +4321,6 @@ export default function App() {
       />
     </div>
     </MuseIdentityContext.Provider>
+    </TalkoAiProvider>
   );
 }

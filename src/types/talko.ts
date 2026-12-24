@@ -90,6 +90,10 @@ export interface ChatMessageItem {
   mediaMime?: string | null;
   mediaSize?: number | null;
   mediaDurationMs?: number | null;
+  isAiMessage?: boolean;
+  aiRequestId?: string | null;
+  aiModel?: string | null;
+  aiMetadata?: Record<string, unknown> | null;
   isAnnouncement?: boolean;
   announcementId?: string | null;
   giftDeliveryId?: string | null;
@@ -117,6 +121,10 @@ export interface MessageRecord {
   media_mime?: string | null;
   media_size?: number | null;
   media_duration_ms?: number | null;
+  is_ai_message?: boolean;
+  ai_request_id?: string | null;
+  ai_model?: string | null;
+  ai_metadata?: Record<string, unknown> | null;
   is_announcement?: boolean;
   announcement_id?: string | null;
   gift_delivery_id?: string | null;
@@ -569,3 +577,68 @@ export interface AuditLogEntry {
   metadata: Record<string, unknown>;
   createdAt: string;
 }
+
+export interface TalkoAiActionPayload {
+  type: 'bio_draft' | 'message_draft' | 'poll_draft' | 'group_activity';
+  title?: string;
+  bio?: string;
+  text?: string;
+  question?: string;
+  options?: string[];
+  description?: string;
+}
+
+export interface TalkoAiConfig {
+  id: number;
+  avatar_url: string | null;
+  avatar_path: string | null;
+  avatar_version: number;
+  updated_by?: string | null;
+  updated_at?: string;
+}
+
+export interface TalkoAiStatus {
+  configured: boolean;
+  model: string;
+  visionSupported: boolean;
+  imageGenerationAvailable: boolean;
+  dailyQuotaLimit: number;
+  dailyQuotaUsed: number;
+  dailyQuotaRemaining: number;
+  isFounder: boolean;
+}
+
+export interface TalkoAiDmMessage {
+  id: string;
+  user_id: string;
+  role: 'user' | 'assistant';
+  body: string;
+  media_path?: string | null;
+  media_mime?: string | null;
+  ai_request_id?: string | null;
+  ai_model?: string | null;
+  ai_metadata?: { action?: TalkoAiActionPayload | null } | null;
+  created_at: string;
+}
+
+export interface TalkoAiMemoryItem {
+  id: string;
+  scope: 'personal' | 'group';
+  user_id: string | null;
+  conversation_id: string | null;
+  content: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export interface GroupAiStreamState {
+  conversationId: string;
+  requestId: string;
+  phase: 'preparing' | 'streaming' | 'error';
+  text: string;
+  lastSeq: number;
+  model?: string;
+  error?: string | null;
+  updatedAt: number;
+}
+

@@ -124,6 +124,10 @@ export function formatGiftConversationPreview(record: MessageRecord): string {
   if (record.message_type === 'image') {
     return record.body?.trim() ? `📷 ${record.body.trim()}` : '📷 Fotoğraf';
   }
+  if (record.is_ai_message) {
+    const clean = (record.body ?? '').trim();
+    return clean ? `Talko AI: ${clean}` : 'Talko AI';
+  }
   if (record.message_type === 'voice') {
     return formatVoiceConversationPreview(record.media_duration_ms);
   }

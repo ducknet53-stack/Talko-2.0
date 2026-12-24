@@ -5,6 +5,7 @@ import {
   ArrowLeftRight,
   BadgeCheck,
   Ban,
+  Bot,
   CheckCircle2,
   ChevronRight,
   ClipboardList,
@@ -58,6 +59,7 @@ import type {
   UserRole,
 } from '../types/talko';
 import { OfficialBadge } from './OfficialBadge';
+import { TalkoAiFounderPanel } from './TalkoAiFounderPanel';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -67,12 +69,15 @@ type AdminTab =
   | 'reports'
   | 'chatlogs'
   | 'auditlogs'
-  | 'settings';
+  | 'settings'
+  | 'talko-ai';
 
 interface AdminPanelProps {
   currentUserId: string;
   currentRole: UserRole;
   verifiedBadgeUrl: string | null;
+  isTalkoAiFounder?: boolean;
+  initialTab?: AdminTab;
   onClose: () => void;
   onModerationMutated: () => Promise<void> | void;
 }
@@ -122,10 +127,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   currentUserId,
   currentRole,
   verifiedBadgeUrl,
+  isTalkoAiFounder = false,
+  initialTab,
   onClose,
   onModerationMutated,
 }) => {
-  const [activeTab, setActiveTab] = useState<AdminTab>('users');
+  const [activeTab, setActiveTab] = useState<AdminTab>(
+    initialTab ?? (currentRole === 'admin' ? 'users' : 'talko-ai')
+  );
 
   const [users, setUsers] = useState<StaffManagedUser[]>([]);
   const [usersLoading, setUsersLoading] = useState(false);
@@ -567,35 +576,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     await loadReports(reportFilter);
   };
 
+  const isAdmin = currentRole === 'admin';
   const tabs: Array<{
     id: AdminTab;
     label: string;
     icon: React.ReactNode;
     badge?: number;
   }> = [
-    { id: 'users', label: 'Kullanıcılar', icon: <Users className="w-4 h-4" /> },
-    {
-      id: 'banned',
-      label: 'Banlı Kullanıcılar',
-      icon: <Ban className="w-4 h-4" />,
-      badge: bannedUsers.length > 0 ? bannedUsers.length : undefined,
-    },
-    { id: 'reports', label: 'Şikâyetler', icon: <Flag className="w-4 h-4" /> },
-    {
-      id: 'chatlogs',
-      label: 'Sohbet Logları',
-      icon: <MessageSquareText className="w-4 h-4" />,
-    },
-    {
-      id: 'auditlogs',
-      label: 'Denetim Kayıtları',
-      icon: <ClipboardList className="w-4 h-4" />,
-    },
-    {
-      id: 'settings',
-      label: 'Mavi Tik & Ayarlar',
-      icon: <BadgeCheck className="w-4 h-4" />,
-    },
+    ...(isAdmin
+      ? [
+          { id: 'users' as AdminTab, label: 'Kullanıcılar', icon: <Users className="w-4 h-4" /> },
+          {
+            id: 'banned' as AdminTab,
+            label: 'Banlı Kullanıcılar',
+            icon: <Ban className="w-4 h-4" />,
+            badge: bannedUsers.length > 0 ? bannedUsers.length : undefined,
+          },
+          { id: 'reports' as AdminTab, label: 'Şikâyetler', icon: <Flag className="w-4 h-4" /> },
+          {
+            id: 'chatlogs' as AdminTab,
+            label: 'Sohbet Logları',
+            icon: <MessageSquareText className="w-4 h-4" />,
+          },
+          {
+            id: 'auditlogs' as AdminTab,
+            label: 'Denetim Kayıtları',
+            icon: <ClipboardList className="w-4 h-4" />,
+          },
+          {
+            id: 'settings' as AdminTab,
+            label: 'Mavi Tik & Ayarlar',
+            icon: <BadgeCheck className="w-4 h-4" />,
+          },
+        ]
+      : []),
+    ...(isTalkoAiFounder
+      ? [
+          {
+            id: 'talko-ai' as AdminTab,
+            label: 'Talko AI Görünümü',
+            icon: <Bot className="w-4 h-4" />,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -618,18 +641,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </span>
             <div className="min-w-0">
               <h1 className="font-display text-sm sm:text-base font-bold text-gray-900 dark:text-white truncate">
-                Yönetici Paneli
+                {isAdmin ? 'Yönetici Paneli' : 'Talko AI Görünümü'}
               </h1>
               <p className="text-[11px] text-gray-500 dark:text-gray-400 truncate hidden sm:block">
-                Tam yetkili sistem, rozet, moderatör atama ve güvenlik yönetimi
+                {isAdmin
+                  ? 'Tam yetkili sistem, rozet, moderatör atama ve güvenlik yönetimi'
+                  : 'Kurucu yetkisiyle küresel Talko AI profil fotoğrafı yönetimi'}
               </p>
             </div>
           </div>
         </div>
 
         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0066FF] text-white text-[11px] font-semibold shrink-0">
-          <Shield className="w-3 h-3" />
-          <span>Admin</span>
+          {isAdmin ? <Shield className="w-3 h-3" /> : <Bot className="w-3 h-3" />}
+          <span>{isAdmin ? 'Admin' : 'Kurucu'}</span>
         </span>
       </header>
 
@@ -2118,6 +2143,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             </div>
           )}
+
+          {activeTab === 'talko-ai' && <TalkoAiFounderPanel />}
         </div>
       </main>
 

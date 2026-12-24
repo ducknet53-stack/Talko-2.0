@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import {
   AlertCircle,
+  Bot,
   Loader2,
   Megaphone,
   MessageCircle,
@@ -21,6 +22,7 @@ import type {
 } from '../types/talko';
 import { AvatarWithPresence } from './AvatarWithPresence';
 import { OfficialBadge } from './OfficialBadge';
+import { TalkoAiAvatar } from './TalkoAiAvatar';
 import { TalkoLogo } from './TalkoLogo';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -51,6 +53,10 @@ interface ChatsPanelProps {
   onOpenStaffPanel?: () => void;
   onOpenAnnouncementPanel?: () => void;
   onSelectChat: (chat: ChatSummary) => void;
+  isTalkoAiSelected?: boolean;
+  onSelectTalkoAi?: () => void;
+  isTalkoAiFounder?: boolean;
+  onOpenFounderAiPanel?: () => void;
 }
 
 export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
@@ -76,8 +82,18 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
     onOpenStaffPanel,
     onOpenAnnouncementPanel,
     onSelectChat,
+    isTalkoAiSelected = false,
+    onSelectTalkoAi,
+    isTalkoAiFounder = false,
+    onOpenFounderAiPanel,
   }) => {
     const normalizedQuery = searchQuery.trim().toLocaleLowerCase('tr-TR');
+    const showPinnedTalkoAi =
+      Boolean(onSelectTalkoAi) &&
+      (!normalizedQuery ||
+        'talko ai'.includes(normalizedQuery) ||
+        'yapay zeka'.includes(normalizedQuery) ||
+        'asistan'.includes(normalizedQuery));
     const sortedChats = useMemo(() => sortChatsByLatest(chats), [chats]);
     const filteredChats = useMemo(
       () =>
@@ -141,6 +157,19 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                   <Shield className="w-3.5 h-3.5 shrink-0" />
                 )}
                 <span>{userRole === 'admin' ? 'Yönetim' : 'Mod'}</span>
+              </button>
+            )}
+
+            {!isStaff && isTalkoAiFounder && onOpenFounderAiPanel && (
+              <button
+                type="button"
+                onClick={onOpenFounderAiPanel}
+                aria-label="Talko AI Görünümü"
+                title="Talko AI Görünümü"
+                className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-xs font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Bot className="w-3.5 h-3.5 shrink-0" />
+                <span>AI</span>
               </button>
             )}
 
@@ -235,7 +264,43 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
         </div>
 
         {/* Scrollable Chat List */}
-        <div className="flex-1 min-h-0 overflow-y-auto talko-scroll p-2.5 space-y-3">
+        <div className="flex-1 min-h-0 overflow-y-auto talko-scroll p-2.5 space-y-2">
+          {showPinnedTalkoAi && onSelectTalkoAi && (
+            <button
+              type="button"
+              onClick={onSelectTalkoAi}
+              className={`w-full flex items-center gap-3 p-3 rounded-xl transition-colors text-left min-w-0 cursor-pointer border ${
+                isTalkoAiSelected
+                  ? 'bg-blue-50 dark:bg-blue-950/50 border-[#0066FF]/40'
+                  : 'bg-blue-50/40 dark:bg-blue-950/20 border-blue-100/80 dark:border-blue-900/40 hover:bg-blue-50 dark:hover:bg-blue-950/35'
+              }`}
+            >
+              <TalkoAiAvatar size="lg" />
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2 mb-0.5 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <p
+                      className={`font-semibold text-sm truncate ${
+                        isTalkoAiSelected
+                          ? 'text-[#0066FF] dark:text-blue-300'
+                          : 'text-gray-900 dark:text-gray-100'
+                      }`}
+                    >
+                      Talko AI
+                    </p>
+                    <OfficialBadge isOfficial size="xs" />
+                  </div>
+                  <span className="text-[10px] font-semibold text-[#0066FF] dark:text-sky-300 shrink-0">
+                    Sabit
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                  Resmî yapay zekâ asistanı · @TalkoAI
+                </p>
+              </div>
+            </button>
+          )}
+
           {loading && chats.length === 0 ? (
             <div className="py-10 flex flex-col items-center justify-center gap-2 text-gray-500 dark:text-gray-400">
               <Loader2 className="w-5 h-5 animate-spin text-[#0066FF] dark:text-blue-400" />
@@ -255,7 +320,7 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                 </div>
               )}
               {filteredChats.map((chat) => {
-                const isSelected = selectedChatId === chat.id;
+                const isSelected = !isTalkoAiSelected && selectedChatId === chat.id;
                 const isMuseTyping =
                   !chat.isGroup &&
                   Boolean(chat.otherUserId) &&

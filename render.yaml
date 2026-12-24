@@ -1,17 +1,31 @@
 services:
   - type: web
     name: talko-web
-    runtime: static
-    buildCommand: npm install && npm run build
-    staticPublishPath: dist
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
     envVars:
       - key: NODE_VERSION
         value: "22"
+      - key: NODE_ENV
+        value: "production"
       - key: VITE_SUPABASE_URL
         sync: false
       - key: VITE_SUPABASE_PUBLISHABLE_KEY
         sync: false
-    routes:
-      - type: rewrite
-        source: /*
-        destination: /index.html
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TALKO_FOUNDER_EMAIL
+        sync: false
+      - key: TALKO_FOUNDER_USER_ID
+        sync: false
+      - key: TALKO_AI_MODEL
+        value: "gemini-helium"
+      - key: TALKO_AI_DAILY_LIMIT
+        value: "100"

@@ -10,6 +10,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Ban,
+  Brain,
   Check,
   CheckCheck,
   Clock,
@@ -49,19 +50,26 @@ import {
   formatTypingBubbleLabel,
   type TypingUserInfo,
 } from '../lib/presence';
+import {
+  extractActionFromMetadata,
+  extractPollIdFromMetadata,
+} from '../lib/talkoAi';
 import { getChatThemeOption } from '../lib/winterFestival';
 import type {
   ActiveMuteInfo,
   ChatMessageItem,
+  ChatSummary,
   ChatThemeKey,
   ChatWallpaperSettings,
   ConversationParticipantReceipt,
   ConversationWallpaper,
   EquippedWinterCosmetics,
+  GroupAiStreamState,
   UserDirectoryItem,
 } from '../types/talko';
 import { ChatThemeModal } from './ChatThemeModal';
 import { EmojiPicker } from './EmojiPicker';
+import { GroupAiTypingBubble } from './GroupAiTypingBubble';
 import {
   MessageReadersModal,
   type MessageReaderEntry,
@@ -72,7 +80,12 @@ import { FormattedAnnouncementText } from './FormattedAnnouncementText';
 import { MuseAnimatedAvatar } from './MuseAnimatedAvatar';
 import { OfficialBadge } from './OfficialBadge';
 import { SnowSurpriseGiftCard } from './SnowSurpriseGiftCard';
+import { TalkoAiActionCard } from './TalkoAiActionCard';
+import { TalkoAiAvatar } from './TalkoAiAvatar';
+import { TalkoAiMemoryModal } from './TalkoAiMemoryModal';
+import { TalkoAiPollCard } from './TalkoAiPollCard';
 import { TalkoLogo } from './TalkoLogo';
+import { TalkoMarkdown } from './TalkoMarkdown';
 import { UserAvatar } from './UserAvatar';
 import { VerifiedBadge } from './VerifiedBadge';
 import { VoiceMessageBubble } from './VoiceMessageBubble';
@@ -184,13 +197,22 @@ interface ChatWorkspaceProps {
   onOpenMemberProfile?: (member: UserDirectoryItem) => void;
   onBackMobile: () => void;
   onOpenUsers?: () => void;
+  groupAiStream?: GroupAiStreamState | null;
+  availableGroups?: ChatSummary[];
+  onProfileBioApplied?: (newBio: string) => void;
 }
 
 const CLUSTER_MAX_GAP_MS = 3 * 60 * 1000;
 const MAX_IMAGE_AUTO_RETRIES = 2;
 
 function isClusterableBubble(msg: ChatMessageItem): boolean {
-  return !msg.deletedAt && !msg.giftDeliveryId && !msg.rewardShareId;
+  return (
+    !msg.deletedAt &&
+    !msg.giftDeliveryId &&
+    !msg.rewardShareId &&
+    !msg.isAiMessage &&
+    !extractPollIdFromMetadata(msg.aiMetadata)
+  );
 }
 
 function isSameMessageCluster(
@@ -575,10 +597,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onOpenMemberProfile,
   onBackMobile,
   onOpenUsers,
+  groupAiStream = null,
+  availableGroups = [],
+  onProfileBioApplied,
 }) => {
   const [draft, setDraft] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [groupMemoryOpen, setGroupMemoryOpen] = useState(false);
   const [pendingImage, setPendingImage] = useState<PendingImageState | null>(
     null
   );
@@ -614,6 +640,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   useEffect(() => {
     setThemeMenuOpen(false);
+    setGroupMemoryOpen(false);
   }, [targetKey]);
 
   useEffect(() => {
@@ -1466,7 +1493,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   const getMessagePermissions = useCallback(
     (msg: ChatMessageItem) => {
-      const isOutgoing = msg.direction === 'outgoing';
+      const isAiMessage = Boolean(msg.isAiMessage);
+      const isOutgoing = isAiMessage ? false : msg.direction === 'outgoing';
       const isDeleted = Boolean(msg.deletedAt);
       const isPersisted =
         !isDeleted &&
@@ -1477,14 +1505,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       const isGiftOrRewardMessage = Boolean(
         msg.giftDeliveryId || msg.rewardShareId
       );
+      const hasPoll = Boolean(extractPollIdFromMetadata(msg.aiMetadata));
       const hasCopyableText = Boolean(msg.body && msg.body.trim().length > 0);
       const groupSender =
-        mode === 'group' && !isOutgoing && msg.senderId
+        mode === 'group' && !isOutgoing && !isAiMessage && msg.senderId
           ? participantsById?.[msg.senderId]
           : undefined;
 
       const canEdit =
         !isComposerBlocked &&
+        !isAiMessage &&
+        !hasPoll &&
         isPersisted &&
         isOutgoing &&
         !isGiftOrRewardMessage &&
@@ -1492,22 +1523,26 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         Boolean(onEditMessage);
       const canDelete =
         !targetIsBanned &&
+        !isAiMessage &&
         isPersisted &&
         isOutgoing &&
         !isGiftOrRewardMessage &&
         Boolean(onDeleteMessage);
       const canCopy =
         isPersisted &&
+        !hasPoll &&
         hasCopyableText &&
         !isGiftOrRewardMessage &&
         msg.messageType !== 'voice';
       const canReport =
         !targetIsBanned &&
+        !isAiMessage &&
         isPersisted &&
         !isOutgoing &&
         Boolean(onReportMessage);
       const canViewProfile =
         !targetIsBanned &&
+        !isAiMessage &&
         isPersisted &&
         !isOutgoing &&
         Boolean(
@@ -1516,6 +1551,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         );
 
       return {
+        isAiMessage,
         isOutgoing,
         isDeleted,
         groupSender,
@@ -1785,25 +1821,40 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           )}
         </div>
 
-        {onChangeChatTheme && (
-          <div className="relative shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {mode === 'group' && targetKey && currentUserId && (
             <button
               type="button"
-              onClick={() => setThemeMenuOpen(true)}
-              aria-label="Sohbet temasını kişiselleştir"
-              aria-expanded={themeMenuOpen}
-              title="Sohbet Teması"
-              className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                themeMenuOpen || hasCustomChatTheme
-                  ? 'border-[#0066FF]/60 bg-blue-50 dark:bg-blue-950/50 text-[#0066FF] dark:text-sky-300'
-                  : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
-              }`}
+              onClick={() => setGroupMemoryOpen(true)}
+              aria-label="Grup AI hafızası"
+              title="Grup AI Hafızası"
+              className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
-              <Palette className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">Tema</span>
+              <Brain className="w-3.5 h-3.5 shrink-0 text-[#0066FF] dark:text-sky-400" />
+              <span className="hidden sm:inline">AI Hafıza</span>
             </button>
-          </div>
-        )}
+          )}
+
+          {onChangeChatTheme && (
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setThemeMenuOpen(true)}
+                aria-label="Sohbet temasını kişiselleştir"
+                aria-expanded={themeMenuOpen}
+                title="Sohbet Teması"
+                className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  themeMenuOpen || hasCustomChatTheme
+                    ? 'border-[#0066FF]/60 bg-blue-50 dark:bg-blue-950/50 text-[#0066FF] dark:text-sky-300'
+                    : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700'
+                }`}
+              >
+                <Palette className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">Tema</span>
+              </button>
+            </div>
+          )}
+        </div>
       </header>
 
       {/* Message Viewport Wrapper (keeps custom wallpaper fixed behind scrolling messages) */}
@@ -1917,6 +1968,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               {messages.map((msg, index) => {
                 const dateSeparatorLabel = dateSeparatorLabels[index] ?? null;
                 const {
+                  isAiMessage,
                   isOutgoing,
                   isDeleted,
                   groupSender,
@@ -1940,15 +1992,26 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   !isFailed &&
                   (msg.status === 'sending' || msg.id.startsWith('temp-'));
                 const isEdited = Boolean(msg.editedAt) && !isDeleted;
+                const pollId = !isDeleted
+                  ? extractPollIdFromMetadata(msg.aiMetadata)
+                  : null;
+                const aiAction =
+                  !isDeleted && isAiMessage
+                    ? extractActionFromMetadata(msg.aiMetadata)
+                    : null;
                 const isGiftOrRewardMessage =
                   !isDeleted &&
                   Boolean(msg.giftDeliveryId || msg.rewardShareId);
                 const isVoiceMessage =
                   !isDeleted &&
+                  !isAiMessage &&
+                  !pollId &&
                   !isGiftOrRewardMessage &&
                   msg.messageType === 'voice';
                 const isImageMessage =
                   !isDeleted &&
+                  !isAiMessage &&
+                  !pollId &&
                   !isGiftOrRewardMessage &&
                   !isVoiceMessage &&
                   (msg.messageType === 'image' ||
@@ -1956,17 +2019,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     Boolean(msg.mediaUrl));
                 const hasCaption =
                   !isDeleted &&
+                  !isAiMessage &&
+                  !pollId &&
                   !isGiftOrRewardMessage &&
                   !isVoiceMessage &&
                   Boolean(msg.body && msg.body.trim());
                 const showGroupSenderColumn = mode === 'group' && !isOutgoing;
                 const showGroupSenderName =
-                  showGroupSenderColumn && isFirstInCluster;
+                  showGroupSenderColumn && !isAiMessage && isFirstInCluster;
                 const showGroupAvatar =
-                  showGroupSenderColumn && isLastInCluster;
-                const senderLabel =
-                  groupSender?.displayName ||
-                  (groupSender?.username ? `@${groupSender.username}` : 'Grup Üyesi');
+                  showGroupSenderColumn && (isAiMessage || isLastInCluster);
+                const senderLabel = isAiMessage
+                  ? 'Talko AI'
+                  : groupSender?.displayName ||
+                    (groupSender?.username ? `@${groupSender.username}` : 'Grup Üyesi');
                 const isMenuOpen = messageMenuState?.messageId === msg.id;
 
                 const hoverMenuButton = canOpenMessageMenu ? (
@@ -2033,6 +2099,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     >
                     {showGroupSenderColumn &&
                       (showGroupAvatar ? (
+                        isAiMessage ? (
+                          <TalkoAiAvatar size="xs" className="mb-0.5" />
+                        ) : (
                         <button
                           type="button"
                           disabled={!groupSender || !onOpenMemberProfile}
@@ -2066,6 +2135,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             />
                           </CosmeticAvatarFrame>
                         </button>
+                        )
                       ) : (
                         <div className="w-7 shrink-0" aria-hidden="true" />
                       ))}
@@ -2179,9 +2249,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               : 'bg-white/85 dark:bg-[#162236]/85 text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-slate-700 shadow-xs'
                             : isFailed
                               ? 'bg-red-600 dark:bg-red-700 text-white border border-red-400/50 dark:border-red-500/50 shadow-sm'
-                              : isOutgoing
-                                ? `${activeChatThemeOption.outgoingBubbleClass} ${activeChatThemeOption.outgoingLinkClass}`
-                                : `${activeChatThemeOption.incomingBubbleClass} ${activeChatThemeOption.incomingLinkClass}`
+                              : isAiMessage
+                                ? 'bg-white dark:bg-[#132033] text-gray-900 dark:text-slate-100 border border-blue-200/80 dark:border-blue-900/60 shadow-2xs'
+                                : isOutgoing
+                                  ? `${activeChatThemeOption.outgoingBubbleClass} ${activeChatThemeOption.outgoingLinkClass}`
+                                  : `${activeChatThemeOption.incomingBubbleClass} ${activeChatThemeOption.incomingLinkClass}`
                         }`}
                       >
                         {showGroupSenderName && (
@@ -2211,6 +2283,31 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           <div className="flex items-center gap-1.5 text-[14px] italic leading-relaxed">
                             <Ban className="w-3.5 h-3.5 shrink-0 opacity-80" />
                             <span>Bu mesaj silindi</span>
+                          </div>
+                        ) : pollId ? (
+                          <TalkoAiPollCard
+                            pollId={pollId}
+                            currentUserId={currentUserId}
+                          />
+                        ) : isAiMessage ? (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0066FF] dark:text-sky-300">
+                              <span>Talko AI</span>
+                              <span className="text-gray-400 dark:text-slate-500">·</span>
+                              <span className="font-normal text-gray-500 dark:text-slate-400">
+                                Resmî Asistan
+                              </span>
+                            </div>
+                            <TalkoMarkdown content={msg.body} tone="incoming" />
+                            {aiAction && currentUserId && (
+                              <TalkoAiActionCard
+                                action={aiAction}
+                                currentUserId={currentUserId}
+                                activeGroupId={mode === 'group' ? targetKey : null}
+                                availableGroups={availableGroups}
+                                onProfileBioApplied={onProfileBioApplied}
+                              />
+                            )}
                           </div>
                         ) : isGiftOrRewardMessage ? (
                           <SnowSurpriseGiftCard
@@ -2504,6 +2601,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     </div>
                   </div>
                 </div>
+              )}
+
+              {mode === 'group' && groupAiStream && (
+                <GroupAiTypingBubble stream={groupAiStream} />
               )}
 
               <div ref={scrollEndRef} />
@@ -3225,6 +3326,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             onRemoveChatWallpaper ??
             (async () => 'Arka plan fotoğrafı şu anda kaldırılamıyor.')
           }
+        />
+      )}
+
+      {mode === 'group' && targetKey && currentUserId && (
+        <TalkoAiMemoryModal
+          open={groupMemoryOpen}
+          scope="group"
+          userId={currentUserId}
+          conversationId={targetKey}
+          groupTitle={resolvedTitle}
+          onClose={() => setGroupMemoryOpen(false)}
         />
       )}
     </div>

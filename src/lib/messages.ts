@@ -43,6 +43,9 @@ const MESSAGE_SELECT_FIELDS =
 const VOICE_MESSAGE_SELECT_FIELDS =
   `${MESSAGE_SELECT_FIELDS}, media_duration_ms`;
 
+const AI_MESSAGE_SELECT_FIELDS =
+  `${VOICE_MESSAGE_SELECT_FIELDS}, is_ai_message, ai_request_id, ai_model, ai_metadata`;
+
 const SIGNED_URL_TTL_SECONDS = 3600;
 const SIGNED_URL_CACHE_MS = 50 * 60 * 1000;
 
@@ -205,6 +208,10 @@ export function mapMessageRecordToItem(
     giftDeliveryId: isDeleted ? null : (record.gift_delivery_id ?? null),
     rewardShareId: isDeleted ? null : (record.reward_share_id ?? null),
     festivalEventId: record.festival_event_id ?? null,
+    isAiMessage: Boolean(record.is_ai_message),
+    aiRequestId: record.ai_request_id ?? null,
+    aiModel: record.ai_model ?? null,
+    aiMetadata: record.ai_metadata ?? null,
     giftDelivery: isDeleted ? null : (record.gift_delivery ?? null),
     rewardShare: isDeleted ? null : (record.reward_share ?? null),
     createdAt: record.created_at,
@@ -212,8 +219,12 @@ export function mapMessageRecordToItem(
     deletedAt: record.deleted_at ?? null,
     deletedBy: record.deleted_by ?? null,
     timestamp: formatMessageTime(record.created_at),
-    direction: isOutgoing ? 'outgoing' : 'incoming',
-    status: isOutgoing ? 'sent' : undefined,
+    direction: record.is_ai_message
+      ? 'incoming'
+      : isOutgoing
+        ? 'outgoing'
+        : 'incoming',
+    status: !record.is_ai_message && isOutgoing ? 'sent' : undefined,
   };
 }
 
@@ -254,6 +265,10 @@ export function mergeAndSortMessages(
       mediaDurationMs: isDeleted
         ? null
         : (msg.mediaDurationMs ?? existing.mediaDurationMs ?? null),
+      isAiMessage: msg.isAiMessage ?? existing.isAiMessage ?? false,
+      aiRequestId: msg.aiRequestId ?? existing.aiRequestId ?? null,
+      aiModel: msg.aiModel ?? existing.aiModel ?? null,
+      aiMetadata: msg.aiMetadata ?? existing.aiMetadata ?? null,
       editedAt: isDeleted ? null : (msg.editedAt ?? existing.editedAt ?? null),
       deletedAt: msg.deletedAt ?? existing.deletedAt ?? null,
       deletedBy: msg.deletedBy ?? existing.deletedBy ?? null,
@@ -617,7 +632,17 @@ export async function fetchConversationMessages(
     };
 
     let rawRecords: MessageRecord[] = [];
-    let primaryRes = await buildQuery(VOICE_MESSAGE_SELECT_FIELDS);
+    let primaryRes = await buildQuery(AI_MESSAGE_SELECT_FIELDS);
+
+    if (
+      primaryRes.error &&
+      (isMissingRpcOrColumnError(primaryRes.error, 'is_ai_message') ||
+        isMissingRpcOrColumnError(primaryRes.error, 'ai_request_id') ||
+        isMissingRpcOrColumnError(primaryRes.error, 'ai_model') ||
+        isMissingRpcOrColumnError(primaryRes.error, 'ai_metadata'))
+    ) {
+      primaryRes = await buildQuery(VOICE_MESSAGE_SELECT_FIELDS);
+    }
 
     if (
       primaryRes.error &&
