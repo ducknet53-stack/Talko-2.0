@@ -16,18 +16,44 @@ function getOpenRouterApiKey(): string {
   return (process.env.OPENROUTER_API_KEY || '').trim();
 }
 
+const OPENROUTER_MAX_MODELS_PER_REQUEST = 3;
+const OPENROUTER_MAX_TOTAL_CANDIDATES = 6;
+
+function sanitizeModelSlug(raw: string): string {
+  return raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+}
+
 function getOpenRouterModel(): string {
-  return (process.env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_MODEL).trim();
+  const cleaned = sanitizeModelSlug(process.env.OPENROUTER_MODEL || '');
+  return cleaned || DEFAULT_OPENROUTER_MODEL;
 }
 
 function getOpenRouterFallbackModels(primary: string): string[] {
   const raw = (process.env.OPENROUTER_FALLBACK_MODELS || '').trim();
   if (!raw) return [];
-  return raw
-    .split(',')
-    .map((m) => m.trim())
-    .filter((m) => m.length > 0 && m !== primary)
-    .slice(0, 3);
+  const seen = new Set<string>([primary]);
+  const result: string[] = [];
+  for (const part of raw.split(',')) {
+    const slug = sanitizeModelSlug(part);
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    result.push(slug);
+    if (result.length >= OPENROUTER_MAX_TOTAL_CANDIDATES - 1) break;
+  }
+  return result;
+}
+
+/**
+ * Splits [primary, ...fallbacks] into request-safe batches of at most 3 items
+ * because OpenRouter rejects requests where `models` has more than 3 entries.
+ */
+function buildOpenRouterModelBatches(primary: string, fallbacks: string[]): string[][] {
+  const all = [primary, ...fallbacks].slice(0, OPENROUTER_MAX_TOTAL_CANDIDATES);
+  const batches: string[][] = [];
+  for (let i = 0; i < all.length; i += OPENROUTER_MAX_MODELS_PER_REQUEST) {
+    batches.push(all.slice(i, i + OPENROUTER_MAX_MODELS_PER_REQUEST));
+  }
+  return batches;
 }
 
 const DAILY_QUOTA = Math.max(
@@ -178,30 +204,39 @@ async function* streamOpenRouterChat(params: {
   }
 
   const fallbacks = getOpenRouterFallbackModels(params.model);
-  const requestBody = JSON.stringify(
-    fallbacks.length > 0
-      ? {
-          model: params.model,
-          models: [params.model, ...fallbacks],
-          messages: params.messages,
-          stream: true,
-        }
-      : {
-          model: params.model,
-          messages: params.messages,
-          stream: true,
-        }
-  );
+  const modelBatches = buildOpenRouterModelBatches(params.model, fallbacks);
+  // If only 1 batch is configured, allow one brief retry on transient errors.
+  const attemptBatches =
+    modelBatches.length === 1 ? [modelBatches[0], modelBatches[0]] : modelBatches;
 
   let resp: globalThis.Response | null = null;
+  let lastStatus = 502;
   let lastRawBody = '';
-  const maxAttempts = 2;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  for (let i = 0; i < attemptBatches.length; i++) {
+    const batch = attemptBatches[i];
+    const hasNextBatch = i < attemptBatches.length - 1;
+    const isSameBatchRetry = i > 0 && batch === attemptBatches[i - 1];
+
+    // Strict guarantee: `models` array sent to OpenRouter ALWAYS has <= 3 items.
+    const payload =
+      batch.length > 1
+        ? {
+            model: batch[0],
+            models: batch.slice(0, OPENROUTER_MAX_MODELS_PER_REQUEST),
+            messages: params.messages,
+            stream: true,
+          }
+        : {
+            model: batch[0],
+            messages: params.messages,
+            stream: true,
+          };
+
     resp = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers,
-      body: requestBody,
+      body: JSON.stringify(payload),
       signal: params.signal,
     });
 
@@ -209,28 +244,30 @@ async function* streamOpenRouterChat(params: {
       break;
     }
 
+    lastStatus = resp.status;
     lastRawBody = await resp.text().catch(() => '');
     const lowerBody = lastRawBody.toLowerCase();
-    const isDailyCapOrCredits =
-      lowerBody.includes('per-day') ||
+    const isAccountExhausted =
+      lowerBody.includes('free-models-per-day') ||
       lowerBody.includes('insufficient') ||
       lowerBody.includes('quota exceeded') ||
       lowerBody.includes('credits');
-    const isTransient =
-      (resp.status === 429 && !isDailyCapOrCredits) ||
+    const isRetryableStatus =
+      (resp.status === 429 && !isAccountExhausted) ||
       resp.status === 502 ||
-      resp.status === 503;
+      resp.status === 503 ||
+      (!isSameBatchRetry && resp.status === 404);
 
     console.error('[TalkoSpark][OpenRouter] HTTP error', {
       status: resp.status,
-      attempt,
-      model: params.model,
-      fallbackCount: fallbacks.length,
+      attempt: i + 1,
+      totalAttempts: attemptBatches.length,
+      modelsAttempted: batch,
       retryAfter: resp.headers.get('retry-after'),
       body: lastRawBody.slice(0, 1200),
     });
 
-    if (!isTransient || attempt === maxAttempts || params.signal?.aborted) {
+    if (!isRetryableStatus || !hasNextBatch || params.signal?.aborted) {
       throw new OpenRouterApiError(
         resp.status,
         lastRawBody,
@@ -239,10 +276,11 @@ async function* streamOpenRouterChat(params: {
     }
 
     const retryAfterSec = Number.parseFloat(resp.headers.get('retry-after') || '');
-    const delayMs =
-      Number.isFinite(retryAfterSec) && retryAfterSec > 0
-        ? Math.min(3000, Math.round(retryAfterSec * 1000))
-        : 1200;
+    const delayMs = isSameBatchRetry || attemptBatches[i + 1] === batch
+      ? Number.isFinite(retryAfterSec) && retryAfterSec > 0
+        ? Math.min(2500, Math.round(retryAfterSec * 1000))
+        : 1200
+      : 300;
 
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -259,9 +297,9 @@ async function* streamOpenRouterChat(params: {
 
   if (!resp || !resp.ok || !resp.body) {
     throw new OpenRouterApiError(
-      resp?.status ?? 502,
+      lastStatus,
       lastRawBody,
-      `OpenRouter HTTP ${resp?.status ?? 502}`
+      `OpenRouter HTTP ${lastStatus}`
     );
   }
 
@@ -303,12 +341,20 @@ async function* streamOpenRouterChat(params: {
         }
 
         if (parsed.error) {
+          const parsedCode =
+            typeof parsed.error.code === 'number'
+              ? parsed.error.code
+              : Number.parseInt(String(parsed.error.code ?? ''), 10);
+          const errorStatus = Number.isFinite(parsedCode) && parsedCode >= 400 && parsedCode < 600
+            ? parsedCode
+            : 502;
           console.error('[TalkoSpark][OpenRouter] Stream error payload', {
             model: params.model,
+            errorStatus,
             error: parsed.error,
           });
           throw new OpenRouterApiError(
-            502,
+            errorStatus,
             JSON.stringify(parsed.error),
             parsed.error.message || 'OpenRouter stream error'
           );
