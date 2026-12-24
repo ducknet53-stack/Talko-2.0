@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { sortChatsByLatest } from '../lib/messages';
+import { TALKO_SPARK_DM_CHAT_ID } from '../lib/talkoAi';
 import type {
   ChatSummary,
   ProfileRecord,
@@ -278,49 +279,64 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
                 </div>
               )}
               {filteredChats.map((chat) => {
-                const isSelected = !isTalkoAiSelected && selectedChatId === chat.id;
+                const isTalkoSparkRow = chat.id === TALKO_SPARK_DM_CHAT_ID;
+                const isSelected = isTalkoSparkRow
+                  ? isTalkoAiSelected
+                  : !isTalkoAiSelected && selectedChatId === chat.id;
                 const isMuseTyping =
+                  !isTalkoSparkRow &&
                   !chat.isGroup &&
                   Boolean(chat.otherUserId) &&
                   !chat.otherIsBanned &&
                   chat.id === museTypingChatId;
                 const otherCosmetics =
-                  !chat.isGroup && chat.otherUserId && !chat.otherIsBanned
+                  !isTalkoSparkRow &&
+                  !chat.isGroup &&
+                  chat.otherUserId &&
+                  !chat.otherIsBanned
                     ? usersById?.[chat.otherUserId]
                     : undefined;
                 return (
                   <button
                     key={chat.id}
                     type="button"
-                    onClick={() => onSelectChat(chat)}
+                    onClick={() =>
+                      isTalkoSparkRow && onSelectTalkoAi
+                        ? onSelectTalkoAi()
+                        : onSelectChat(chat)
+                    }
                     className={`w-full flex items-center gap-3 p-3 rounded-xl transition-colors text-left min-w-0 cursor-pointer ${
                       isSelected
                         ? 'bg-blue-50 dark:bg-blue-950/40'
                         : 'hover:bg-gray-50 dark:hover:bg-gray-800/40'
                     }`}
                   >
-                    <AvatarWithPresence
-                      src={chat.avatarUrl}
-                      alt={chat.displayName}
-                      size="lg"
-                      userId={!chat.isGroup ? chat.otherUserId : null}
-                      isGroup={chat.isGroup}
-                      isMuseTyping={isMuseTyping}
-                      avatarFrame={otherCosmetics?.equippedAvatarFrame}
-                      avatarEffect={otherCosmetics?.equippedAvatarEffect}
-                      showPresence={
-                        !chat.isGroup &&
-                        Boolean(chat.otherUserId) &&
-                        !chat.otherIsBanned &&
-                        !chat.otherIsOfficial
-                      }
-                      isOnline={
-                        chat.otherUserId
-                          ? Boolean(onlineUserIds?.has(chat.otherUserId))
-                          : false
-                      }
-                      iconClassName="w-5 h-5"
-                    />
+                    {isTalkoSparkRow ? (
+                      <TalkoAiAvatar size="lg" priority />
+                    ) : (
+                      <AvatarWithPresence
+                        src={chat.avatarUrl}
+                        alt={chat.displayName}
+                        size="lg"
+                        userId={!chat.isGroup ? chat.otherUserId : null}
+                        isGroup={chat.isGroup}
+                        isMuseTyping={isMuseTyping}
+                        avatarFrame={otherCosmetics?.equippedAvatarFrame}
+                        avatarEffect={otherCosmetics?.equippedAvatarEffect}
+                        showPresence={
+                          !chat.isGroup &&
+                          Boolean(chat.otherUserId) &&
+                          !chat.otherIsBanned &&
+                          !chat.otherIsOfficial
+                        }
+                        isOnline={
+                          chat.otherUserId
+                            ? Boolean(onlineUserIds?.has(chat.otherUserId))
+                            : false
+                        }
+                        iconClassName="w-5 h-5"
+                      />
+                    )}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between mb-0.5 min-w-0">
                         <div className="flex items-center gap-1.5 min-w-0">

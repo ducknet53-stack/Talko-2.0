@@ -107,10 +107,13 @@ import {
 } from './lib/voiceMedia';
 import { stopAllVoicePlayback } from './lib/voicePlaybackBus';
 import {
+  TALKO_SPARK_DM_CHAT_ID,
   fetchIsTalkoAiFounderRpc,
+  fetchTalkoAiDmLatestSummary,
   fetchTalkoAiStatus,
   hasTalkoAiMention,
   invokeGroupTalkoAi,
+  type TalkoAiDmLatestSummary,
 } from './lib/talkoAi';
 import type { VoiceDraftClip } from './components/VoiceRecorderControl';
 import type {
@@ -321,6 +324,8 @@ export default function App() {
     number | null
   >(null);
   const [talkoAiOpen, setTalkoAiOpen] = useState(false);
+  const [talkoAiLatest, setTalkoAiLatest] =
+    useState<TalkoAiDmLatestSummary | null>(null);
   const [isTalkoAiFounder, setIsTalkoAiFounder] = useState(false);
   const [groupAiStreamsByConv, setGroupAiStreamsByConv] = useState<
     Record<string, GroupAiStreamState>
@@ -2165,6 +2170,49 @@ export default function App() {
     };
   }, [session?.user?.id]);
 
+  // Load latest Talko Spark DM message so the chat appears normally in Sohbetler once used
+  useEffect(() => {
+    const userId = session?.user?.id ?? null;
+    if (!userId) {
+      setTalkoAiLatest(null);
+      return;
+    }
+    let active = true;
+    void fetchTalkoAiDmLatestSummary(userId).then((latest) => {
+      if (active) setTalkoAiLatest(latest);
+    });
+    return () => {
+      active = false;
+    };
+  }, [session?.user?.id]);
+
+  const chatsWithTalkoSpark = useMemo<ChatSummary[]>(() => {
+    if (!talkoAiLatest) return conversations;
+    const cleanPreview = talkoAiLatest.body
+      .replace(/```[\s\S]*?```/g, '[Kod]')
+      .replace(/[*_~`>#]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const preview =
+      talkoAiLatest.role === 'user'
+        ? `Sen: ${cleanPreview || 'Görsel'}`
+        : cleanPreview || 'Yanıt';
+    const sparkSummary: ChatSummary = {
+      id: TALKO_SPARK_DM_CHAT_ID,
+      displayName: 'Talko Spark',
+      username: 'talkospark',
+      otherUserId: null,
+      otherIsOfficial: true,
+      avatarUrl: null,
+      lastMessagePreview: preview,
+      lastMessageAt: formatChatListTime(talkoAiLatest.createdAt),
+      lastMessageAtIso: talkoAiLatest.createdAt,
+      unreadCount: 0,
+      isGroup: false,
+    };
+    return sortChatsByLatest([...conversations, sparkSummary]);
+  }, [conversations, talkoAiLatest]);
+
   // Subscribe to isolated Talko AI group Realtime Broadcast stream (3-phase live typing + deltas)
   useEffect(() => {
     const userId = session?.user?.id ?? null;
@@ -2511,6 +2559,13 @@ export default function App() {
 
   const handleSelectChat = useCallback(
     async (chat: ChatSummary) => {
+      if (chat.id === TALKO_SPARK_DM_CHAT_ID) {
+        setTalkoAiOpen(true);
+        setSendError(null);
+        mobileRightOpenRef.current = true;
+        setMobileRightOpen(true);
+        return;
+      }
       const userId = session?.user?.id;
       if (!userId) return;
 
@@ -3980,7 +4035,7 @@ export default function App() {
         <div className="flex-1 min-h-0 flex flex-col">
           {activeTab === 'chats' ? (
             <ChatsPanel
-              chats={conversations}
+              chats={chatsWithTalkoSpark}
               selectedChatId={activeConversationId}
               museTypingChatId={museTypingChatId}
               onlineUserIds={onlineUserIds}
@@ -4070,6 +4125,7 @@ export default function App() {
             userId={session.user.id}
             availableGroups={conversations.filter((c) => c.isGroup)}
             onBackMobile={() => setMobileRightOpen(false)}
+            onLatestMessageChange={setTalkoAiLatest}
             onProfileBioApplied={(newBio) => {
               setOwnProfile((prev) =>
                 prev ? { ...prev, about: newBio } : prev

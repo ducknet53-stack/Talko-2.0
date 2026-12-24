@@ -124,6 +124,34 @@ export async function fetchTalkoAiStatus(): Promise<TalkoAiStatus | null> {
   }
 }
 
+export const TALKO_SPARK_DM_CHAT_ID = '__talko_spark_dm__';
+
+export interface TalkoAiDmLatestSummary {
+  role: 'user' | 'assistant';
+  body: string;
+  createdAt: string;
+}
+
+export async function fetchTalkoAiDmLatestSummary(
+  userId: string
+): Promise<TalkoAiDmLatestSummary | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('talko_ai_dm_messages')
+    .select('role, body, created_at')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  return {
+    role: data.role === 'user' ? 'user' : 'assistant',
+    body: String(data.body || ''),
+    createdAt: String(data.created_at || ''),
+  };
+}
+
 export async function fetchTalkoAiDmMessages(
   userId: string
 ): Promise<{ messages: TalkoAiDmMessage[]; error: string | null }> {

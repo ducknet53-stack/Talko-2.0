@@ -17,6 +17,7 @@ import {
   fetchTalkoAiDmMessages,
   fileToBase64DataUrl,
   streamTalkoAiDmMessage,
+  type TalkoAiDmLatestSummary,
 } from '../lib/talkoAi';
 import type {
   ChatSummary,
@@ -33,6 +34,7 @@ interface TalkoAiWorkspaceProps {
   availableGroups: ChatSummary[];
   onBackMobile: () => void;
   onProfileBioApplied?: (newBio: string) => void;
+  onLatestMessageChange?: (latest: TalkoAiDmLatestSummary | null) => void;
 }
 
 const STARTER_PROMPTS = [
@@ -47,6 +49,7 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
   availableGroups,
   onBackMobile,
   onProfileBioApplied,
+  onLatestMessageChange,
 }) => {
   const [messages, setMessages] = useState<TalkoAiDmMessage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -77,9 +80,17 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
     setLoadError(null);
     const res = await fetchTalkoAiDmMessages(userId);
     setMessages(res.messages);
+    if (!res.error) {
+      const last = res.messages[res.messages.length - 1];
+      onLatestMessageChange?.(
+        last
+          ? { role: last.role, body: last.body, createdAt: last.created_at }
+          : null
+      );
+    }
     setLoadError(res.error);
     setLoading(false);
-  }, [userId]);
+  }, [onLatestMessageChange, userId]);
 
   useEffect(() => {
     void loadHistory();
@@ -160,6 +171,11 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
           setMessages((prev) =>
             prev.some((m) => m.id === userMessage.id) ? prev : [...prev, userMessage]
           );
+          onLatestMessageChange?.({
+            role: userMessage.role,
+            body: userMessage.body,
+            createdAt: userMessage.created_at,
+          });
         }
       },
       onDelta: (delta) => {
@@ -174,6 +190,11 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
         setMessages((prev) =>
           prev.some((m) => m.id === finalMsg.id) ? prev : [...prev, finalMsg]
         );
+        onLatestMessageChange?.({
+          role: finalMsg.role,
+          body: finalMsg.body,
+          createdAt: finalMsg.created_at,
+        });
         setStreamingText('');
         setStreamPhase('idle');
       },
@@ -219,6 +240,7 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
       return;
     }
     setMessages([]);
+    onLatestMessageChange?.(null);
   };
 
   return (
