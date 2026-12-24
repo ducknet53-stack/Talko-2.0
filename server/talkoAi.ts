@@ -20,6 +20,16 @@ function getOpenRouterModel(): string {
   return (process.env.OPENROUTER_MODEL || DEFAULT_OPENROUTER_MODEL).trim();
 }
 
+function getOpenRouterFallbackModels(primary: string): string[] {
+  const raw = (process.env.OPENROUTER_FALLBACK_MODELS || '').trim();
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((m) => m.trim())
+    .filter((m) => m.length > 0 && m !== primary)
+    .slice(0, 3);
+}
+
 const DAILY_QUOTA = Math.max(
   10,
   Number.parseInt(process.env.TALKO_AI_DAILY_LIMIT || '100', 10) || 100
@@ -167,28 +177,91 @@ async function* streamOpenRouterChat(params: {
     headers['HTTP-Referer'] = referer;
   }
 
-  const resp = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      model: params.model,
-      messages: params.messages,
-      stream: true,
-    }),
-    signal: params.signal,
-  });
+  const fallbacks = getOpenRouterFallbackModels(params.model);
+  const requestBody = JSON.stringify(
+    fallbacks.length > 0
+      ? {
+          model: params.model,
+          models: [params.model, ...fallbacks],
+          messages: params.messages,
+          stream: true,
+        }
+      : {
+          model: params.model,
+          messages: params.messages,
+          stream: true,
+        }
+  );
 
-  if (!resp.ok || !resp.body) {
-    const rawBody = await resp.text().catch(() => '');
+  let resp: globalThis.Response | null = null;
+  let lastRawBody = '';
+  const maxAttempts = 2;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    resp = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: requestBody,
+      signal: params.signal,
+    });
+
+    if (resp.ok && resp.body) {
+      break;
+    }
+
+    lastRawBody = await resp.text().catch(() => '');
+    const lowerBody = lastRawBody.toLowerCase();
+    const isDailyCapOrCredits =
+      lowerBody.includes('per-day') ||
+      lowerBody.includes('insufficient') ||
+      lowerBody.includes('quota exceeded') ||
+      lowerBody.includes('credits');
+    const isTransient =
+      (resp.status === 429 && !isDailyCapOrCredits) ||
+      resp.status === 502 ||
+      resp.status === 503;
+
     console.error('[TalkoSpark][OpenRouter] HTTP error', {
       status: resp.status,
+      attempt,
       model: params.model,
-      body: rawBody.slice(0, 1200),
+      fallbackCount: fallbacks.length,
+      retryAfter: resp.headers.get('retry-after'),
+      body: lastRawBody.slice(0, 1200),
     });
+
+    if (!isTransient || attempt === maxAttempts || params.signal?.aborted) {
+      throw new OpenRouterApiError(
+        resp.status,
+        lastRawBody,
+        `OpenRouter HTTP ${resp.status}`
+      );
+    }
+
+    const retryAfterSec = Number.parseFloat(resp.headers.get('retry-after') || '');
+    const delayMs =
+      Number.isFinite(retryAfterSec) && retryAfterSec > 0
+        ? Math.min(3000, Math.round(retryAfterSec * 1000))
+        : 1200;
+
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        params.signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, delayMs);
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(new DOMException('Aborted', 'AbortError'));
+      };
+      params.signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  if (!resp || !resp.ok || !resp.body) {
     throw new OpenRouterApiError(
-      resp.status,
-      rawBody,
-      `OpenRouter HTTP ${resp.status}`
+      resp?.status ?? 502,
+      lastRawBody,
+      `OpenRouter HTTP ${resp?.status ?? 502}`
     );
   }
 
@@ -471,7 +544,11 @@ function detectImageMagicMime(buffer: Buffer): string | null {
 function mapAiErrorMessage(err: unknown): string {
   if (err instanceof OpenRouterApiError) {
     if (err.status === 429) {
-      return 'Talko Spark şu an yoğunluk veya kota sınırına ulaştı. Lütfen kısa süre sonra tekrar deneyin.';
+      const lowerBody = err.rawBody.toLowerCase();
+      if (lowerBody.includes('per-day') || lowerBody.includes('daily')) {
+        return 'Talko Spark günlük kullanım kotasına ulaşıldı. Daha sonra tekrar deneyin veya yönetici ayarlarını kontrol edin.';
+      }
+      return 'Talko Spark şu an çok yoğun. Lütfen birkaç saniye sonra tekrar deneyin.';
     }
     if (err.status === 401 || err.status === 403) {
       return 'Talko Spark bağlantı ayarları doğrulanamadı. Lütfen yönetici yapılandırmasını kontrol edin.';

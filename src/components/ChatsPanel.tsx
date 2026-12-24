@@ -1,7 +1,6 @@
 import React, { useMemo } from 'react';
 import {
   AlertCircle,
-  ChevronRight,
   Loader2,
   Megaphone,
   MessageCircle,
@@ -114,7 +113,7 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
     return (
       <section
         aria-label="Sohbetler"
-        className="flex flex-col h-full min-h-0 bg-white dark:bg-gray-900 transition-colors"
+        className="relative flex flex-col h-full min-h-0 bg-white dark:bg-gray-900 transition-colors"
       >
         {/* Header */}
         <header className="h-14 shrink-0 px-3 sm:px-4 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between gap-1.5">
@@ -258,54 +257,8 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
           </div>
         </div>
 
-        {/* Dedicated Talko Spark Entry Area (separate from the chat list) */}
-        {onSelectTalkoAi && (
-          <div className="px-4 py-2.5 shrink-0 border-b border-gray-100 dark:border-gray-800 bg-white dark:bg-gray-900">
-            <button
-              type="button"
-              onClick={onSelectTalkoAi}
-              aria-label="Talko Spark sohbetini aç"
-              className={`w-full flex items-center gap-3 p-2.5 rounded-2xl border transition-all text-left min-w-0 cursor-pointer group ${
-                isTalkoAiSelected
-                  ? 'bg-blue-50 dark:bg-blue-950/50 border-[#0066FF]/40 shadow-2xs'
-                  : 'bg-slate-50/90 dark:bg-gray-800/50 border-gray-200/80 dark:border-gray-700/70 hover:bg-blue-50/70 dark:hover:bg-blue-950/30 hover:border-[#0066FF]/30'
-              }`}
-            >
-              <TalkoAiAvatar
-                size="md"
-                className="ring-2 ring-[#0066FF]/20 dark:ring-blue-400/25 group-hover:scale-[1.03] transition-transform"
-              />
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    className={`font-display font-semibold text-sm truncate ${
-                      isTalkoAiSelected
-                        ? 'text-[#0066FF] dark:text-blue-300'
-                        : 'text-gray-900 dark:text-white'
-                    }`}
-                  >
-                    Talko Spark
-                  </span>
-                  <OfficialBadge isOfficial size="xs" />
-                </div>
-                <p className="text-xs text-gray-500 dark:text-gray-400 truncate mt-0.5">
-                  Resmî Asistan · Sohbeti başlat
-                </p>
-              </div>
-              <ChevronRight
-                className={`w-4 h-4 shrink-0 transition-transform group-hover:translate-x-0.5 ${
-                  isTalkoAiSelected
-                    ? 'text-[#0066FF] dark:text-blue-300'
-                    : 'text-gray-400 dark:text-gray-500'
-                }`}
-                aria-hidden="true"
-              />
-            </button>
-          </div>
-        )}
-
         {/* Scrollable Chat List */}
-        <div className="flex-1 min-h-0 overflow-y-auto talko-scroll p-2.5 space-y-2">
+        <div className="flex-1 min-h-0 overflow-y-auto talko-scroll p-2.5 pb-24 space-y-2">
           {loading && chats.length === 0 ? (
             <div className="py-10 flex flex-col items-center justify-center gap-2 text-gray-500 dark:text-gray-400">
               <Loader2 className="w-5 h-5 animate-spin text-[#0066FF] dark:text-blue-400" />
@@ -472,6 +425,23 @@ export const ChatsPanel: React.FC<ChatsPanelProps> = React.memo(
             </div>
           )}
         </div>
+
+        {/* Floating Bottom-Right Talko Spark Button */}
+        {onSelectTalkoAi && (
+          <button
+            type="button"
+            onClick={onSelectTalkoAi}
+            aria-label="Talko Spark sohbetini aç"
+            title="Talko Spark"
+            className={`absolute right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 w-14 h-14 rounded-2xl flex items-center justify-center transition-all cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF] ${
+              isTalkoAiSelected
+                ? 'bg-[#0066FF] ring-2 ring-[#0066FF]/40 shadow-lg shadow-[#0066FF]/30'
+                : 'bg-white dark:bg-[#232b34] border border-gray-200/90 dark:border-white/10 shadow-lg shadow-black/15 dark:shadow-black/45 hover:scale-105 hover:border-[#0066FF]/40'
+            }`}
+          >
+            <TalkoAiAvatar size="md" priority />
+          </button>
+        )}
       </section>
     );
   }

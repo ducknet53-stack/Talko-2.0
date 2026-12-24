@@ -4,9 +4,13 @@ import { useTalkoAi } from '../contexts/TalkoAiContext';
 
 export const DEFAULT_TALKO_SPARK_AVATAR_URL = '/assets/talko-spark.png';
 
+// Remember URLs that already failed so mounts don't keep firing repeat 404s.
+const failedAvatarUrls = new Set<string>();
+
 interface TalkoAiAvatarProps {
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   overrideUrl?: string | null;
+  priority?: boolean;
   className?: string;
 }
 
@@ -28,23 +32,27 @@ const ICON_CLASSES: Record<NonNullable<TalkoAiAvatarProps['size']>, string> = {
 
 /**
  * Renders the Talko Spark avatar independently from user profile photos.
- * Uses Founder-configured avatar if set, otherwise /assets/talko-spark.png,
- * and falls back cleanly to a minimal brand icon if no image file is present.
+ * Uses Founder-configured avatar immediately (cached + preloaded),
+ * falls back to /assets/talko-spark.png once config confirms no override,
+ * and shows a minimal brand icon if no image asset is available.
  */
 export const TalkoAiAvatar: React.FC<TalkoAiAvatarProps> = ({
   size = 'md',
   overrideUrl,
+  priority = false,
   className = '',
 }) => {
-  const { avatarUrl } = useTalkoAi();
+  const { avatarUrl, configLoaded } = useTalkoAi();
   const effectiveUrl =
     overrideUrl !== undefined
       ? overrideUrl
-      : avatarUrl || DEFAULT_TALKO_SPARK_AVATAR_URL;
-  const [imgFailed, setImgFailed] = useState(false);
+      : avatarUrl || (configLoaded ? DEFAULT_TALKO_SPARK_AVATAR_URL : null);
+  const [imgFailed, setImgFailed] = useState<boolean>(() =>
+    Boolean(effectiveUrl && failedAvatarUrls.has(effectiveUrl))
+  );
 
   useEffect(() => {
-    setImgFailed(false);
+    setImgFailed(Boolean(effectiveUrl && failedAvatarUrls.has(effectiveUrl)));
   }, [effectiveUrl]);
 
   return (
@@ -55,8 +63,14 @@ export const TalkoAiAvatar: React.FC<TalkoAiAvatarProps> = ({
         <img
           src={effectiveUrl}
           alt="Talko Spark"
+          loading="eager"
+          decoding="async"
+          fetchPriority={priority ? 'high' : 'auto'}
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
+          onError={() => {
+            failedAvatarUrls.add(effectiveUrl);
+            setImgFailed(true);
+          }}
           className="w-full h-full object-cover"
         />
       ) : (
