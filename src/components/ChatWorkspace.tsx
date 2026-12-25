@@ -77,7 +77,17 @@ import {
 import { useMuseUserId } from '../contexts/MuseIdentityContext';
 import { AvatarWithPresence } from './AvatarWithPresence';
 import { FormattedAnnouncementText } from './FormattedAnnouncementText';
+import { MentionAutocomplete } from './MentionAutocomplete';
+import { MentionText } from './MentionText';
 import { MuseAnimatedAvatar } from './MuseAnimatedAvatar';
+import {
+  TALKO_SPARK_MENTION_CANDIDATE,
+  applyMentionSelection,
+  detectActiveMention,
+  filterMentionCandidates,
+  type ActiveMentionMatch,
+  type MentionCandidate,
+} from '../lib/mentions';
 import { OfficialBadge } from './OfficialBadge';
 import { SnowSurpriseGiftCard } from './SnowSurpriseGiftCard';
 import { TalkoAiActionCard } from './TalkoAiActionCard';
@@ -603,6 +613,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 }) => {
   const [draft, setDraft] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [mentionMatch, setMentionMatch] = useState<ActiveMentionMatch | null>(
+    null
+  );
+  const [mentionActiveIndex, setMentionActiveIndex] = useState(0);
+  const [mentionDismissed, setMentionDismissed] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [groupMemoryOpen, setGroupMemoryOpen] = useState(false);
   const [pendingImage, setPendingImage] = useState<PendingImageState | null>(
@@ -1174,6 +1189,121 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     [draft, signalTyping]
   );
 
+  const mentionCandidates = useMemo<MentionCandidate[]>(() => {
+    if (mode !== 'group') return [];
+    const seen = new Set<string>();
+    const memberItems: MentionCandidate[] = [];
+
+    for (const receipt of participantReceipts) {
+      if (currentUserId && receipt.userId === currentUserId) continue;
+      if (seen.has(receipt.userId)) continue;
+      const member = participantsById?.[receipt.userId];
+      if (!member) continue;
+      const username = (member.username ?? '').trim();
+      if (!username) continue;
+      seen.add(receipt.userId);
+      const displayName = member.displayName?.trim() || `@${username}`;
+      memberItems.push({
+        kind: 'user',
+        id: member.id,
+        insertHandle: username,
+        displayName,
+        username,
+        avatarUrl: member.avatarUrl ?? null,
+        isVerified: member.isVerified,
+        isOfficial: member.isOfficial,
+        searchTerms: [username, displayName],
+      });
+    }
+
+    memberItems.sort((a, b) =>
+      a.displayName.localeCompare(b.displayName, 'tr-TR')
+    );
+
+    return [TALKO_SPARK_MENTION_CANDIDATE, ...memberItems];
+  }, [currentUserId, mode, participantReceipts, participantsById]);
+
+  const filteredMentionCandidates = useMemo(() => {
+    if (!mentionMatch || mode !== 'group') return [];
+    return filterMentionCandidates(mentionCandidates, mentionMatch.query);
+  }, [mentionCandidates, mentionMatch, mode]);
+
+  const isMentionMenuOpen =
+    mode === 'group' &&
+    !isComposerBlocked &&
+    !mentionDismissed &&
+    mentionMatch !== null &&
+    filteredMentionCandidates.length > 0;
+
+  const syncMentionState = useCallback(
+    (value: string, caretIndex: number | null | undefined) => {
+      if (mode !== 'group' || isComposerBlocked) {
+        setMentionMatch(null);
+        setMentionDismissed(false);
+        return;
+      }
+      const nextMatch = detectActiveMention(
+        value,
+        typeof caretIndex === 'number' ? caretIndex : value.length
+      );
+      setMentionMatch((prev) => {
+        if (
+          prev?.start === nextMatch?.start &&
+          prev?.end === nextMatch?.end &&
+          prev?.query === nextMatch?.query
+        ) {
+          return prev;
+        }
+        if (nextMatch) {
+          setMentionActiveIndex(0);
+          setMentionDismissed(false);
+        } else {
+          setMentionDismissed(false);
+        }
+        return nextMatch;
+      });
+    },
+    [isComposerBlocked, mode]
+  );
+
+  useEffect(() => {
+    setMentionMatch(null);
+    setMentionActiveIndex(0);
+    setMentionDismissed(false);
+  }, [targetKey, mode]);
+
+  useEffect(() => {
+    if (mentionActiveIndex >= filteredMentionCandidates.length) {
+      setMentionActiveIndex(0);
+    }
+  }, [filteredMentionCandidates.length, mentionActiveIndex]);
+
+  const handleSelectMention = useCallback(
+    (item: MentionCandidate) => {
+      if (!mentionMatch) return;
+      const { nextText, nextCursor } = applyMentionSelection(
+        draft,
+        mentionMatch.start,
+        mentionMatch.end,
+        item.insertHandle
+      );
+      setDraft(nextText);
+      setMentionMatch(null);
+      setMentionActiveIndex(0);
+      setMentionDismissed(false);
+      if (!editingMessage && !isComposerBlocked) {
+        signalTyping(nextText);
+      }
+      requestAnimationFrame(() => {
+        const textarea = textareaRef.current;
+        if (!textarea) return;
+        textarea.focus();
+        textarea.setSelectionRange(nextCursor, nextCursor);
+      });
+    },
+    [draft, editingMessage, isComposerBlocked, mentionMatch, signalTyping]
+  );
+
   const handlePickImage = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -1403,6 +1533,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
       stopTyping();
       setEmojiOpen(false);
+      setMentionMatch(null);
+      setMentionDismissed(false);
       setDraft('');
       requestAnimationFrame(() => {
         if (textareaRef.current) {
@@ -1434,6 +1566,37 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isMentionMenuOpen) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setMentionActiveIndex(
+          (prev) => (prev + 1) % filteredMentionCandidates.length
+        );
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMentionActiveIndex(
+          (prev) =>
+            (prev - 1 + filteredMentionCandidates.length) %
+            filteredMentionCandidates.length
+        );
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        const selected = filteredMentionCandidates[mentionActiveIndex];
+        if (selected) {
+          e.preventDefault();
+          handleSelectMention(selected);
+          return;
+        }
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMentionDismissed(true);
+        return;
+      }
+    }
     if (e.key === 'Escape' && editingMessage) {
       e.preventDefault();
       handleCancelEdit();
@@ -2345,14 +2508,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                   className={isImageMessage ? 'px-2 pt-2' : ''}
                                 />
                               ) : (
-                                <p
-                                  dir="auto"
-                                  className={`text-[15px] leading-[1.48] whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
-                                    isImageMessage ? 'px-2 pt-2' : ''
-                                  }`}
-                                >
-                                  {msg.body}
-                                </p>
+                                <MentionText
+                                  text={msg.body}
+                                  isOutgoing={isOutgoing}
+                                  className={isImageMessage ? 'px-2 pt-2' : ''}
+                                />
                               ))}
 
                             {msg.isAnnouncement &&
@@ -2848,6 +3008,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             onSubmit={(e) => void handleSubmit(e)}
             className="relative w-full max-w-3xl mx-auto flex items-end gap-1.5 sm:gap-2 min-w-0"
           >
+            {/* Group @Mention Autocomplete Popover */}
+            <MentionAutocomplete
+              open={isMentionMenuOpen}
+              items={filteredMentionCandidates}
+              activeIndex={mentionActiveIndex}
+              verifiedBadgeUrl={verifiedBadgeUrl}
+              onActiveIndexChange={setMentionActiveIndex}
+              onSelect={handleSelectMention}
+            />
+
             {/* Emoji Picker Popover */}
             <EmojiPicker
               open={emojiOpen}
@@ -2904,11 +3074,36 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               onChange={(e) => {
                 const nextValue = e.target.value;
                 setDraft(nextValue);
+                syncMentionState(nextValue, e.target.selectionStart);
                 if (!editingMessage && !isComposerBlocked) {
                   signalTyping(nextValue);
                 }
               }}
+              onClick={(e) => {
+                syncMentionState(
+                  e.currentTarget.value,
+                  e.currentTarget.selectionStart
+                );
+              }}
+              onKeyUp={(e) => {
+                if (
+                  e.key === 'ArrowLeft' ||
+                  e.key === 'ArrowRight' ||
+                  e.key === 'Home' ||
+                  e.key === 'End'
+                ) {
+                  syncMentionState(
+                    e.currentTarget.value,
+                    e.currentTarget.selectionStart
+                  );
+                }
+              }}
+              onBlur={() => {
+                setMentionDismissed(true);
+              }}
               onKeyDown={handleKeyDown}
+              aria-expanded={mode === 'group' ? isMentionMenuOpen : undefined}
+              aria-autocomplete={mode === 'group' ? 'list' : undefined}
               placeholder={
                 targetIsBanned
                   ? 'Bu hesap banlandığı için mesaj gönderemezsiniz.'
