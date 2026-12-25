@@ -9,12 +9,11 @@ import {
   requireAuthenticatedUser,
 } from './supabaseAdmin.ts';
 
-const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
-const DEFAULT_OPENROUTER_MODEL = 'openai/gpt-4o-mini';
+const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
+const DEFAULT_GROQ_MODEL = 'qwen/qwen3.8-27b';
 
-function getOpenRouterApiKey(): string {
-  return (process.env.OPENROUTER_API_KEY || '').trim();
-}
+const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+const DEFAULT_OPENROUTER_MODEL = 'nvidia/nemotron-3.5-super-vl:free';
 
 const OPENROUTER_MAX_MODELS_PER_REQUEST = 3;
 const OPENROUTER_MAX_TOTAL_CANDIDATES = 6;
@@ -23,9 +22,30 @@ function sanitizeModelSlug(raw: string): string {
   return raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
 }
 
+function getGroqApiKey(): string {
+  return (process.env.GROQ_API_KEY || '').trim();
+}
+
+function getGroqModel(): string {
+  const cleaned = sanitizeModelSlug(process.env.GROQ_MODEL || '');
+  return cleaned || DEFAULT_GROQ_MODEL;
+}
+
+function getOpenRouterApiKey(): string {
+  return (process.env.OPENROUTER_API_KEY || '').trim();
+}
+
 function getOpenRouterModel(): string {
   const cleaned = sanitizeModelSlug(process.env.OPENROUTER_MODEL || '');
   return cleaned || DEFAULT_OPENROUTER_MODEL;
+}
+
+function getActivePrimaryModel(): string {
+  return getGroqApiKey() ? getGroqModel() : getOpenRouterModel();
+}
+
+function isAnyAiProviderConfigured(): boolean {
+  return Boolean(getGroqApiKey() || getOpenRouterApiKey());
 }
 
 function getOpenRouterFallbackModels(primary: string): string[] {
@@ -70,10 +90,11 @@ const UUID_RE =
 const MENTION_RE = /(^|\s)@(talkoai|talkospark)\b/i;
 
 const KNOWN_VISION_MODEL_PATTERNS = [
+  'nvidia/nemotron-3.5-super-vl',
+  'nvidia/nemotron-3-nano-omni',
   'openai/gpt-4o',
   'openai/gpt-4.1',
   'openai/gpt-5',
-  'google/gemini-',
   'anthropic/claude-3',
   'anthropic/claude-4',
   'anthropic/claude-sonnet',
@@ -81,6 +102,7 @@ const KNOWN_VISION_MODEL_PATTERNS = [
   'qwen/qwen2.5-vl',
   'qwen/qwen-2.5-vl',
   'qwen/qwen3-vl',
+  'qwen/qwen3.8',
   'meta-llama/llama-3.2-11b-vision',
   'meta-llama/llama-3.2-90b-vision',
   'meta-llama/llama-4-',
@@ -162,35 +184,193 @@ async function checkOpenRouterModelSupportsVision(modelName: string): Promise<bo
   return fallbackSupported;
 }
 
-type OpenRouterContentPart =
+type ChatContentPart =
   | { type: 'text'; text: string }
   | { type: 'image_url'; image_url: { url: string } };
 
-interface OpenRouterMessage {
+interface ChatCompletionMessage {
   role: 'system' | 'user' | 'assistant';
-  content: string | OpenRouterContentPart[];
+  content: string | ChatContentPart[];
 }
 
 class OpenRouterApiError extends Error {
   status: number;
   rawBody: string;
+  provider: 'groq' | 'openrouter';
 
-  constructor(status: number, rawBody: string, message: string) {
+  constructor(
+    status: number,
+    rawBody: string,
+    message: string,
+    provider: 'groq' | 'openrouter' = 'openrouter'
+  ) {
     super(message);
     this.name = 'OpenRouterApiError';
     this.status = status;
     this.rawBody = rawBody;
+    this.provider = provider;
   }
+}
+
+async function* parseOpenAiCompatibleSse(params: {
+  response: globalThis.Response;
+  provider: 'groq' | 'openrouter';
+  model: string;
+}): AsyncGenerator<string, void, void> {
+  if (!params.response.body) {
+    throw new OpenRouterApiError(
+      502,
+      'empty_body',
+      `${params.provider} empty response body`,
+      params.provider
+    );
+  }
+
+  const reader = params.response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      while (true) {
+        const newlineIdx = buffer.indexOf('\n');
+        if (newlineIdx === -1) break;
+        const rawLine = buffer.slice(0, newlineIdx);
+        buffer = buffer.slice(newlineIdx + 1);
+
+        const line = rawLine.trim();
+        if (!line || line.startsWith(':')) continue;
+        if (!line.startsWith('data:')) continue;
+
+        const dataStr = line.slice(5).trim();
+        if (!dataStr) continue;
+        if (dataStr === '[DONE]') return;
+
+        let parsed: {
+          error?: { message?: string; code?: number | string };
+          choices?: Array<{
+            delta?: { content?: string | Array<{ type?: string; text?: string }> };
+            finish_reason?: string | null;
+          }>;
+        };
+        try {
+          parsed = JSON.parse(dataStr);
+        } catch {
+          continue;
+        }
+
+        if (parsed.error) {
+          const parsedCode =
+            typeof parsed.error.code === 'number'
+              ? parsed.error.code
+              : Number.parseInt(String(parsed.error.code ?? ''), 10);
+          const errorStatus =
+            Number.isFinite(parsedCode) && parsedCode >= 400 && parsedCode < 600
+              ? parsedCode
+              : 502;
+          const tag = params.provider === 'groq' ? 'Groq' : 'OpenRouter';
+          console.error(`[TalkoSpark][${tag}] Stream error payload`, {
+            model: params.model,
+            errorStatus,
+            error: parsed.error,
+          });
+          throw new OpenRouterApiError(
+            errorStatus,
+            JSON.stringify(parsed.error),
+            parsed.error.message || `${tag} stream error`,
+            params.provider
+          );
+        }
+
+        const content = parsed.choices?.[0]?.delta?.content;
+        if (typeof content === 'string' && content.length > 0) {
+          yield content;
+        } else if (Array.isArray(content)) {
+          for (const part of content) {
+            if (part?.type === 'text' && typeof part.text === 'string' && part.text) {
+              yield part.text;
+            }
+          }
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function* streamGroqChat(params: {
+  model: string;
+  messages: ChatCompletionMessage[];
+  signal?: AbortSignal;
+}): AsyncGenerator<string, void, void> {
+  const apiKey = getGroqApiKey();
+  if (!apiKey) {
+    throw new OpenRouterApiError(
+      503,
+      'missing_key',
+      'GROQ_API_KEY is not configured',
+      'groq'
+    );
+  }
+
+  const resp = await fetch(`${GROQ_BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: params.model,
+      messages: params.messages,
+      stream: true,
+      reasoning_effort: 'low',
+      reasoning_format: 'hidden',
+      max_completion_tokens: 4096,
+    }),
+    signal: params.signal,
+  });
+
+  if (!resp.ok || !resp.body) {
+    const rawBody = await resp.text().catch(() => '');
+    console.error('[TalkoSpark][Groq] HTTP error', {
+      status: resp.status,
+      model: params.model,
+      retryAfter: resp.headers.get('retry-after'),
+      body: rawBody.slice(0, 1200),
+    });
+    throw new OpenRouterApiError(
+      resp.status,
+      rawBody,
+      `Groq HTTP ${resp.status}`,
+      'groq'
+    );
+  }
+
+  yield* parseOpenAiCompatibleSse({
+    response: resp,
+    provider: 'groq',
+    model: params.model,
+  });
 }
 
 async function* streamOpenRouterChat(params: {
   model: string;
-  messages: OpenRouterMessage[];
+  messages: ChatCompletionMessage[];
   signal?: AbortSignal;
 }): AsyncGenerator<string, void, void> {
   const apiKey = getOpenRouterApiKey();
   if (!apiKey) {
-    throw new OpenRouterApiError(503, 'missing_key', 'OPENROUTER_API_KEY is not configured');
+    throw new OpenRouterApiError(
+      503,
+      'missing_key',
+      'OPENROUTER_API_KEY is not configured',
+      'openrouter'
+    );
   }
 
   const referer = (process.env.OPENROUTER_SITE_URL || process.env.APP_URL || '').trim();
@@ -271,7 +451,8 @@ async function* streamOpenRouterChat(params: {
       throw new OpenRouterApiError(
         resp.status,
         lastRawBody,
-        `OpenRouter HTTP ${resp.status}`
+        `OpenRouter HTTP ${resp.status}`,
+        'openrouter'
       );
     }
 
@@ -299,82 +480,67 @@ async function* streamOpenRouterChat(params: {
     throw new OpenRouterApiError(
       lastStatus,
       lastRawBody,
-      `OpenRouter HTTP ${lastStatus}`
+      `OpenRouter HTTP ${lastStatus}`,
+      'openrouter'
     );
   }
 
-  const reader = resp.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let buffer = '';
+  yield* parseOpenAiCompatibleSse({
+    response: resp,
+    provider: 'openrouter',
+    model: params.model,
+  });
+}
 
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+/**
+ * Streams chat completions using Groq as the primary provider when GROQ_API_KEY
+ * is configured, falling back to OpenRouter ONLY if Groq fails before yielding
+ * any content chunk (429, 5xx, network error, missing key, etc.).
+ */
+async function* streamTalkoSparkChat(params: {
+  messages: ChatCompletionMessage[];
+  signal?: AbortSignal;
+  onModelSelected?: (model: string) => void;
+}): AsyncGenerator<string, void, void> {
+  const groqKey = getGroqApiKey();
+  const openRouterKey = getOpenRouterApiKey();
+  const groqModel = getGroqModel();
+  const openRouterModel = getOpenRouterModel();
 
-      while (true) {
-        const newlineIdx = buffer.indexOf('\n');
-        if (newlineIdx === -1) break;
-        const rawLine = buffer.slice(0, newlineIdx);
-        buffer = buffer.slice(newlineIdx + 1);
-
-        const line = rawLine.trim();
-        if (!line || line.startsWith(':')) continue;
-        if (!line.startsWith('data:')) continue;
-
-        const dataStr = line.slice(5).trim();
-        if (!dataStr) continue;
-        if (dataStr === '[DONE]') return;
-
-        let parsed: {
-          error?: { message?: string; code?: number | string };
-          choices?: Array<{
-            delta?: { content?: string | Array<{ type?: string; text?: string }> };
-            finish_reason?: string | null;
-          }>;
-        };
-        try {
-          parsed = JSON.parse(dataStr);
-        } catch {
-          continue;
-        }
-
-        if (parsed.error) {
-          const parsedCode =
-            typeof parsed.error.code === 'number'
-              ? parsed.error.code
-              : Number.parseInt(String(parsed.error.code ?? ''), 10);
-          const errorStatus = Number.isFinite(parsedCode) && parsedCode >= 400 && parsedCode < 600
-            ? parsedCode
-            : 502;
-          console.error('[TalkoSpark][OpenRouter] Stream error payload', {
-            model: params.model,
-            errorStatus,
-            error: parsed.error,
-          });
-          throw new OpenRouterApiError(
-            errorStatus,
-            JSON.stringify(parsed.error),
-            parsed.error.message || 'OpenRouter stream error'
-          );
-        }
-
-        const content = parsed.choices?.[0]?.delta?.content;
-        if (typeof content === 'string' && content.length > 0) {
-          yield content;
-        } else if (Array.isArray(content)) {
-          for (const part of content) {
-            if (part?.type === 'text' && typeof part.text === 'string' && part.text) {
-              yield part.text;
-            }
-          }
-        }
+  if (groqKey) {
+    let emittedAny = false;
+    params.onModelSelected?.(groqModel);
+    try {
+      for await (const chunk of streamGroqChat({
+        model: groqModel,
+        messages: params.messages,
+        signal: params.signal,
+      })) {
+        emittedAny = true;
+        yield chunk;
       }
+      return;
+    } catch (err) {
+      if (params.signal?.aborted || emittedAny) {
+        throw err;
+      }
+      if (!openRouterKey) {
+        throw err;
+      }
+      console.warn('[TalkoSpark] Groq failed before first chunk, falling back to OpenRouter', {
+        groqModel,
+        openRouterModel,
+        reason: err instanceof Error ? err.message : String(err),
+      });
     }
-  } finally {
-    reader.releaseLock();
   }
+
+  params.onModelSelected?.(openRouterModel);
+  yield* streamOpenRouterChat({
+    model: openRouterModel,
+    messages: params.messages,
+    signal: params.signal,
+  });
 }
 
 function checkSlidingRateLimit(userId: string): { allowed: boolean; retryAfterSec: number } {
@@ -722,11 +888,13 @@ export function registerTalkoAiRoutes(app: Express): void {
     const quota = await checkDailyQuota(admin, auth.user.id);
     const imageProvider = getImageGenerationProvider();
 
-    const activeModel = getOpenRouterModel();
-    const visionSupported = await checkOpenRouterModelSupportsVision(activeModel);
+    const hasGroqKey = Boolean(getGroqApiKey());
+    const visionSupported = hasGroqKey
+      ? true
+      : await checkOpenRouterModelSupportsVision(getOpenRouterModel());
 
     res.json({
-      configured: Boolean(getOpenRouterApiKey()),
+      configured: isAnyAiProviderConfigured(),
       visionSupported,
       imageGenerationAvailable: imageProvider.isConfigured,
       dailyQuotaLimit: DAILY_QUOTA,
@@ -744,14 +912,14 @@ export function registerTalkoAiRoutes(app: Express): void {
       return;
     }
 
-    if (!getOpenRouterApiKey()) {
+    if (!isAnyAiProviderConfigured()) {
       res.status(503).json({
         error: 'Talko Spark servisi şu anda yapılandırılmadı.',
       });
       return;
     }
 
-    const activeModel = getOpenRouterModel();
+    const activeModel = getActivePrimaryModel();
 
     const rate = checkSlidingRateLimit(auth.user.id);
     if (!rate.allowed) {
@@ -798,7 +966,9 @@ export function registerTalkoAiRoutes(app: Express): void {
 
     let visionPayload: { base64: string; mimeType: string } | null = null;
     if (rawImageBase64) {
-      const supportsVision = await checkOpenRouterModelSupportsVision(activeModel);
+      const supportsVision = getGroqApiKey()
+        ? true
+        : await checkOpenRouterModelSupportsVision(getOpenRouterModel());
       if (!supportsVision) {
         res.status(400).json({
           error: 'Talko Spark şu an görsel analizini desteklemiyor.',
@@ -899,7 +1069,7 @@ export function registerTalkoAiRoutes(app: Express): void {
       memories = (memRows || []).map((r) => String(r.content)).filter(Boolean);
     }
 
-    const historyMessages: OpenRouterMessage[] = (recentRows || [])
+    const historyMessages: ChatCompletionMessage[] = (recentRows || [])
       .slice()
       .reverse()
       .slice(0, -1)
@@ -911,7 +1081,7 @@ export function registerTalkoAiRoutes(app: Express): void {
     const userPromptText =
       userText || 'Bu görseli inceleyip Türkçe açıklar mısın?';
 
-    const userContent: string | OpenRouterContentPart[] = visionPayload
+    const userContent: string | ChatContentPart[] = visionPayload
       ? [
           { type: 'text', text: userPromptText },
           {
@@ -923,7 +1093,7 @@ export function registerTalkoAiRoutes(app: Express): void {
         ]
       : userPromptText;
 
-    const dmMessages: OpenRouterMessage[] = [
+    const dmMessages: ChatCompletionMessage[] = [
       {
         role: 'system',
         content: buildSystemInstruction({
@@ -975,16 +1145,20 @@ export function registerTalkoAiRoutes(app: Express): void {
     let sentVisibleLength = 0;
     let seq = 0;
 
+    let resolvedDmModel = activeModel;
+
     try {
       await admin
         .from('talko_ai_requests')
         .update({ status: 'streaming' })
         .eq('id', requestId);
 
-      for await (const deltaText of streamOpenRouterChat({
-        model: activeModel,
+      for await (const deltaText of streamTalkoSparkChat({
         messages: dmMessages,
         signal: abortController.signal,
+        onModelSelected: (m) => {
+          resolvedDmModel = m;
+        },
       })) {
         rawAccumulated += deltaText;
         const visible = stripActionMarkerForStream(rawAccumulated);
@@ -1008,7 +1182,7 @@ export function registerTalkoAiRoutes(app: Express): void {
           role: 'assistant',
           body: finalBody,
           ai_request_id: requestId,
-          ai_model: activeModel,
+          ai_model: resolvedDmModel,
           ai_metadata: action ? { action } : null,
         })
         .select('*')
@@ -1064,14 +1238,14 @@ export function registerTalkoAiRoutes(app: Express): void {
       return;
     }
 
-    if (!getOpenRouterApiKey()) {
+    if (!isAnyAiProviderConfigured()) {
       res.status(503).json({
         error: 'Talko Spark servisi şu anda yapılandırılmadı.',
       });
       return;
     }
 
-    const activeModel = getOpenRouterModel();
+    const activeModel = getActivePrimaryModel();
 
     const body = (req.body || {}) as {
       conversationId?: string;
@@ -1234,7 +1408,9 @@ export function registerTalkoAiRoutes(app: Express): void {
         // Securely read attached image ONLY after membership verification
         let visionPayload: { base64: string; mimeType: string } | null = null;
         if (triggerMsg.message_type === 'image' && triggerMsg.media_path) {
-          const supportsVision = await checkOpenRouterModelSupportsVision(activeModel);
+          const supportsVision = getGroqApiKey()
+            ? true
+            : await checkOpenRouterModelSupportsVision(getOpenRouterModel());
           if (!supportsVision) {
             throw new Error(
               'Talko Spark şu an görsel analizini desteklemiyor.'
@@ -1318,7 +1494,7 @@ export function registerTalkoAiRoutes(app: Express): void {
           .filter(Boolean)
           .join('\n\n');
 
-        const userContent: string | OpenRouterContentPart[] = visionPayload
+        const userContent: string | ChatContentPart[] = visionPayload
           ? [
               { type: 'text', text: promptText },
               {
@@ -1330,7 +1506,7 @@ export function registerTalkoAiRoutes(app: Express): void {
             ]
           : promptText;
 
-        const groupMessages: OpenRouterMessage[] = [
+        const groupMessages: ChatCompletionMessage[] = [
           {
             role: 'system',
             content: buildSystemInstruction({
@@ -1353,10 +1529,13 @@ export function registerTalkoAiRoutes(app: Express): void {
         let pendingDelta = '';
         let seq = 0;
         let lastFlushAt = 0;
+        let resolvedGroupModel = activeModel;
 
-        for await (const deltaText of streamOpenRouterChat({
-          model: activeModel,
+        for await (const deltaText of streamTalkoSparkChat({
           messages: groupMessages,
+          onModelSelected: (m) => {
+            resolvedGroupModel = m;
+          },
         })) {
           rawAccumulated += deltaText;
           const visible = stripActionMarkerForStream(rawAccumulated);
@@ -1405,7 +1584,7 @@ export function registerTalkoAiRoutes(app: Express): void {
             message_type: 'text',
             is_ai_message: true,
             ai_request_id: requestId,
-            ai_model: activeModel,
+            ai_model: resolvedGroupModel,
             ai_metadata: action ? { action, triggerMessageId } : { triggerMessageId },
           })
           .select('*')
