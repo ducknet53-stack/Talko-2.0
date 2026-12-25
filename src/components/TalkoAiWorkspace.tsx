@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Brain,
+  Clock,
   ImagePlus,
   Loader2,
   RotateCcw,
@@ -44,6 +45,20 @@ const STARTER_PROMPTS = [
   'Yüklediğim fotoğraf hakkında bana neler söyleyebilirsin?',
 ];
 
+interface UiTalkoAiDmMessage extends TalkoAiDmMessage {
+  clientStatus?: 'sending' | 'sent' | 'failed';
+  localImagePreviewUrl?: string | null;
+  imageUploading?: boolean;
+  sendError?: string | null;
+  retryPayload?: {
+    text: string;
+    imageFile?: File | null;
+    imagePreviewUrl?: string | null;
+    imageBase64?: string | null;
+    imageMime?: string | null;
+  };
+}
+
 export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
   userId,
   availableGroups,
@@ -51,7 +66,7 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
   onProfileBioApplied,
   onLatestMessageChange,
 }) => {
-  const [messages, setMessages] = useState<TalkoAiDmMessage[]>([]);
+  const [messages, setMessages] = useState<UiTalkoAiDmMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -61,12 +76,7 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
   } | null>(null);
   const [streamPhase, setStreamPhase] = useState<'idle' | 'preparing' | 'streaming'>('idle');
   const [streamingText, setStreamingText] = useState('');
-  const [streamError, setStreamError] = useState<string | null>(null);
-  const [lastFailedPrompt, setLastFailedPrompt] = useState<{
-    text: string;
-    imageBase64?: string | null;
-    imageMime?: string | null;
-  } | null>(null);
+  const [composerError, setComposerError] = useState<string | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [clearing, setClearing] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
@@ -74,6 +84,7 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const ownedObjectUrlsRef = useRef<Set<string>>(new Set());
 
   const loadHistory = useCallback(async () => {
     setLoading(true);
@@ -105,15 +116,17 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
 
   useEffect(() => {
     return () => {
-      if (pendingImage?.previewUrl) {
-        URL.revokeObjectURL(pendingImage.previewUrl);
+      for (const url of ownedObjectUrlsRef.current) {
+        URL.revokeObjectURL(url);
       }
+      ownedObjectUrlsRef.current.clear();
     };
-  }, [pendingImage?.previewUrl]);
+  }, []);
 
-  const clearImage = () => {
-    if (pendingImage?.previewUrl) {
+  const clearImage = (revoke = true) => {
+    if (pendingImage?.previewUrl && revoke) {
       URL.revokeObjectURL(pendingImage.previewUrl);
+      ownedObjectUrlsRef.current.delete(pendingImage.previewUrl);
     }
     setPendingImage(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -124,53 +137,166 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
     if (!file) return;
     const validation = validateImageFile(file);
     if (!validation.valid) {
-      setStreamError(validation.error || 'Geçersiz görsel dosyası.');
+      setComposerError(validation.error || 'Geçersiz görsel dosyası.');
       return;
     }
-    clearImage();
-    setStreamError(null);
+    clearImage(true);
+    setComposerError(null);
+    const previewUrl = URL.createObjectURL(file);
+    ownedObjectUrlsRef.current.add(previewUrl);
     setPendingImage({
       file,
-      previewUrl: URL.createObjectURL(file),
+      previewUrl,
+    });
+  };
+
+  const handleDismissFailedMessage = (messageId: string) => {
+    setMessages((prev) => {
+      const target = prev.find((m) => m.id === messageId);
+      if (target?.localImagePreviewUrl) {
+        URL.revokeObjectURL(target.localImagePreviewUrl);
+        ownedObjectUrlsRef.current.delete(target.localImagePreviewUrl);
+      }
+      return prev.filter((m) => m.id !== messageId);
     });
   };
 
   const executeSend = async (params: {
     text: string;
+    imageFile?: File | null;
+    imagePreviewUrl?: string | null;
     imageBase64?: string | null;
     imageMime?: string | null;
+    retryMessageId?: string | null;
   }) => {
     if (streamPhase !== 'idle') return;
     const trimmed = params.text.trim();
-    if (!trimmed && !params.imageBase64) return;
-
-    setStreamError(null);
-    setLastFailedPrompt(null);
-    setStreamingText('');
-    setStreamPhase('preparing');
-
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+    if (!trimmed && !params.imageBase64 && !params.imageFile) return;
 
     const idempotencyKey =
       typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const tempId = `temp-${idempotencyKey}`;
+    const nowIso = new Date().toISOString();
+    const hasImage = Boolean(params.imageFile || params.imageBase64);
+
+    const optimisticUserMsg: UiTalkoAiDmMessage = {
+      id: tempId,
+      user_id: userId,
+      role: 'user',
+      body: trimmed,
+      created_at: nowIso,
+      clientStatus: 'sending',
+      localImagePreviewUrl: params.imagePreviewUrl ?? null,
+      imageUploading: hasImage,
+      sendError: null,
+      retryPayload: {
+        text: trimmed,
+        imageFile: params.imageFile ?? null,
+        imagePreviewUrl: params.imagePreviewUrl ?? null,
+        imageBase64: params.imageBase64 ?? null,
+        imageMime: params.imageMime ?? params.imageFile?.type ?? null,
+      },
+    };
+
+    // Insert optimistic user message AND preparing Spark bubble in the same update
+    // so the Spark bubble always appears strictly below the user's message.
+    setComposerError(null);
+    setMessages((prev) => {
+      if (params.retryMessageId) {
+        const idx = prev.findIndex((m) => m.id === params.retryMessageId);
+        if (idx !== -1) {
+          const copy = [...prev];
+          copy[idx] = optimisticUserMsg;
+          return copy;
+        }
+      }
+      return [...prev, optimisticUserMsg];
+    });
+    onLatestMessageChange?.({
+      role: 'user',
+      body: trimmed || 'Görsel',
+      createdAt: nowIso,
+    });
+    setStreamingText('');
+    setStreamPhase('preparing');
+
+    let resolvedImageBase64 = params.imageBase64 ?? null;
+    let resolvedImageMime = params.imageMime ?? params.imageFile?.type ?? null;
+    if (!resolvedImageBase64 && params.imageFile) {
+      try {
+        resolvedImageBase64 = await fileToBase64DataUrl(params.imageFile);
+        resolvedImageMime = params.imageFile.type;
+      } catch {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempId
+              ? {
+                  ...m,
+                  clientStatus: 'failed',
+                  imageUploading: false,
+                  sendError: 'Görsel okunamadı.',
+                }
+              : m
+          )
+        );
+        setStreamingText('');
+        setStreamPhase('idle');
+        return;
+      }
+    }
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     let accumulated = '';
+    let reconciledUserMsgId: string | null = null;
 
     await streamTalkoAiDmMessage({
       idempotencyKey,
       message: trimmed,
-      imageBase64: params.imageBase64,
-      imageMime: params.imageMime,
+      imageBase64: resolvedImageBase64,
+      imageMime: resolvedImageMime,
       signal: controller.signal,
       onPreparing: ({ userMessage }) => {
         if (userMessage) {
-          setMessages((prev) =>
-            prev.some((m) => m.id === userMessage.id) ? prev : [...prev, userMessage]
-          );
+          reconciledUserMsgId = userMessage.id;
+        }
+        setMessages((prev) => {
+          const withoutDup = userMessage
+            ? prev.filter((m) => m.id !== userMessage.id)
+            : prev;
+          const idx = withoutDup.findIndex((m) => m.id === tempId);
+          if (!userMessage) {
+            if (idx === -1) return prev;
+            const copy = [...withoutDup];
+            copy[idx] = {
+              ...copy[idx],
+              imageUploading: false,
+              clientStatus: 'sent',
+            };
+            return copy;
+          }
+          const merged: UiTalkoAiDmMessage = {
+            ...userMessage,
+            localImagePreviewUrl:
+              (idx !== -1 ? withoutDup[idx].localImagePreviewUrl : null) ??
+              params.imagePreviewUrl ??
+              null,
+            imageUploading: false,
+            clientStatus: 'sent',
+            sendError: null,
+          };
+          if (idx !== -1) {
+            const copy = [...withoutDup];
+            copy[idx] = merged;
+            return copy;
+          }
+          return [...withoutDup, merged];
+        });
+        if (userMessage) {
           onLatestMessageChange?.({
             role: userMessage.role,
             body: userMessage.body,
@@ -180,16 +306,32 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
       },
       onDelta: (delta) => {
         accumulated += delta;
+        if (hasImage) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === tempId && m.imageUploading
+                ? { ...m, imageUploading: false, clientStatus: 'sent' }
+                : m
+            )
+          );
+        }
         setStreamPhase('streaming');
         setStreamingText(accumulated);
       },
       onCompleted: ({ message, action }) => {
-        const finalMsg: TalkoAiDmMessage = action
+        const finalMsg: UiTalkoAiDmMessage = action
           ? { ...message, ai_metadata: { action } }
           : message;
-        setMessages((prev) =>
-          prev.some((m) => m.id === finalMsg.id) ? prev : [...prev, finalMsg]
-        );
+        setMessages((prev) => {
+          const updated = prev.map((m) =>
+            m.id === tempId || (reconciledUserMsgId && m.id === reconciledUserMsgId)
+              ? { ...m, imageUploading: false, clientStatus: 'sent' as const }
+              : m
+          );
+          return updated.some((m) => m.id === finalMsg.id)
+            ? updated
+            : [...updated, finalMsg];
+        });
         onLatestMessageChange?.({
           role: finalMsg.role,
           body: finalMsg.body,
@@ -199,8 +341,26 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
         setStreamPhase('idle');
       },
       onError: (errText) => {
-        setStreamError(errText);
-        setLastFailedPrompt(params);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === tempId || (reconciledUserMsgId && m.id === reconciledUserMsgId)
+              ? {
+                  ...m,
+                  clientStatus: 'failed',
+                  imageUploading: false,
+                  sendError: errText,
+                  retryPayload: {
+                    text: trimmed,
+                    imageFile: params.imageFile ?? null,
+                    imagePreviewUrl:
+                      m.localImagePreviewUrl ?? params.imagePreviewUrl ?? null,
+                    imageBase64: resolvedImageBase64,
+                    imageMime: resolvedImageMime,
+                  },
+                }
+              : m
+          )
+        );
         setStreamingText('');
         setStreamPhase('idle');
       },
@@ -213,21 +373,17 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
     const text = draft.trim();
     if (!text && !pendingImage) return;
 
-    let imageBase64: string | null = null;
-    let imageMime: string | null = null;
-    if (pendingImage) {
-      try {
-        imageBase64 = await fileToBase64DataUrl(pendingImage.file);
-        imageMime = pendingImage.file.type;
-      } catch {
-        setStreamError('Görsel okunamadı.');
-        return;
-      }
-    }
+    const imageFile = pendingImage?.file ?? null;
+    const imagePreviewUrl = pendingImage?.previewUrl ?? null;
 
     setDraft('');
-    clearImage();
-    await executeSend({ text, imageBase64, imageMime });
+    clearImage(false);
+    await executeSend({
+      text,
+      imageFile,
+      imagePreviewUrl,
+      imageMime: imageFile?.type ?? null,
+    });
   };
 
   const handleClearChat = async () => {
@@ -236,9 +392,13 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
     setClearing(false);
     setConfirmClear(false);
     if (!res.ok) {
-      setStreamError(res.error || 'Sohbet temizlenemedi.');
+      setComposerError(res.error || 'Sohbet temizlenemedi.');
       return;
     }
+    for (const url of ownedObjectUrlsRef.current) {
+      URL.revokeObjectURL(url);
+    }
+    ownedObjectUrlsRef.current.clear();
     setMessages([]);
     onLatestMessageChange?.(null);
   };
@@ -367,6 +527,10 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
 
           {messages.map((msg) => {
             const isUser = msg.role === 'user';
+            const isFailed = isUser && msg.clientStatus === 'failed';
+            const isSending = isUser && msg.clientStatus === 'sending';
+            const hasLocalImage = isUser && Boolean(msg.localImagePreviewUrl);
+            const hasText = Boolean(msg.body?.trim());
             const action = msg.ai_metadata?.action as TalkoAiActionPayload | null | undefined;
             return (
               <div
@@ -375,36 +539,130 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
               >
                 {!isUser && <TalkoAiAvatar size="xs" className="mb-0.5" />}
                 <div
-                  className={`max-w-[88%] sm:max-w-[78%] rounded-[22px] px-3.5 py-2.5 shadow-2xs ${
-                    isUser
-                      ? 'rounded-br-[6px] bg-[#0066FF] text-white'
-                      : 'rounded-bl-[6px] bg-white dark:bg-[#132033] border border-gray-200/80 dark:border-slate-800 text-gray-900 dark:text-slate-100'
+                  className={`flex flex-col max-w-[88%] sm:max-w-[78%] ${
+                    isUser ? 'items-end' : 'items-start'
                   }`}
                 >
-                  {isUser ? (
-                    <p className="text-[14.5px] leading-relaxed whitespace-pre-wrap break-words">
-                      {msg.body}
-                    </p>
-                  ) : (
-                    <>
-                      <TalkoMarkdown content={msg.body} tone="incoming" />
-                      {action && (
-                        <TalkoAiActionCard
-                          action={action}
-                          currentUserId={userId}
-                          availableGroups={availableGroups}
-                          onProfileBioApplied={onProfileBioApplied}
-                        />
-                      )}
-                    </>
-                  )}
                   <div
-                    className={`mt-1 text-right text-[10.5px] tabular-nums ${
-                      isUser ? 'text-blue-100' : 'text-gray-400 dark:text-slate-500'
+                    className={`rounded-[22px] shadow-2xs ${
+                      hasLocalImage ? 'p-1.5' : 'px-3.5 py-2.5'
+                    } ${
+                      isUser
+                        ? isFailed
+                          ? 'rounded-br-[6px] bg-red-600 dark:bg-red-700 text-white border border-red-400/50 dark:border-red-500/50'
+                          : 'rounded-br-[6px] bg-[#0066FF] text-white'
+                        : 'rounded-bl-[6px] bg-white dark:bg-[#132033] border border-gray-200/80 dark:border-slate-800 text-gray-900 dark:text-slate-100'
                     }`}
                   >
-                    {formatMessageTime(msg.created_at)}
+                    {isUser ? (
+                      <>
+                        {hasLocalImage && msg.localImagePreviewUrl && (
+                          <div className="relative overflow-hidden rounded-[16px] max-w-[292px]">
+                            <img
+                              src={msg.localImagePreviewUrl}
+                              alt={msg.body?.trim() || 'Gönderilen görsel'}
+                              className="block w-auto h-auto max-w-full max-h-[280px] object-cover rounded-[16px]"
+                            />
+                            {msg.imageUploading && (
+                              <div
+                                aria-live="polite"
+                                className="absolute inset-0 bg-black/45 backdrop-blur-[1px] flex flex-col items-center justify-center gap-1.5 text-white"
+                              >
+                                <Loader2 className="w-5 h-5 animate-spin" />
+                                <span className="text-[11px] font-medium">
+                                  Yükleniyor...
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {hasText && (
+                          <p
+                            className={`text-[14.5px] leading-relaxed whitespace-pre-wrap break-words ${
+                              hasLocalImage ? 'px-2 pt-2' : ''
+                            }`}
+                          >
+                            {msg.body}
+                          </p>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <TalkoMarkdown content={msg.body} tone="incoming" />
+                        {action && (
+                          <TalkoAiActionCard
+                            action={action}
+                            currentUserId={userId}
+                            availableGroups={availableGroups}
+                            onProfileBioApplied={onProfileBioApplied}
+                          />
+                        )}
+                      </>
+                    )}
+                    <div
+                      className={`mt-1 flex items-center justify-end gap-1 text-[10.5px] tabular-nums ${
+                        hasLocalImage
+                          ? hasText
+                            ? 'px-2 pb-1 pt-0.5'
+                            : 'px-1.5 pt-1 pb-0.5'
+                          : ''
+                      } ${
+                        isUser
+                          ? isFailed
+                            ? 'text-red-100'
+                            : 'text-blue-100'
+                          : 'text-gray-400 dark:text-slate-500'
+                      }`}
+                    >
+                      <span>{formatMessageTime(msg.created_at)}</span>
+                      {isSending && (
+                        <Clock
+                          className="w-3 h-3 shrink-0 opacity-90"
+                          aria-label="Gönderiliyor"
+                        />
+                      )}
+                      {isFailed && (
+                        <AlertCircle
+                          className="w-3 h-3 shrink-0"
+                          aria-label="Gönderilemedi"
+                        />
+                      )}
+                    </div>
                   </div>
+
+                  {isFailed && (
+                    <div
+                      role="alert"
+                      className="mt-1 flex flex-wrap items-center justify-end gap-2 text-[11px]"
+                    >
+                      <span className="text-red-600 dark:text-red-400 font-medium">
+                        {msg.sendError || 'Gönderilemedi'}
+                      </span>
+                      {msg.retryPayload && (
+                        <button
+                          type="button"
+                          disabled={streamPhase !== 'idle'}
+                          onClick={() =>
+                            void executeSend({
+                              ...msg.retryPayload!,
+                              retryMessageId: msg.id,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 font-semibold text-[#0066FF] dark:text-blue-400 hover:underline cursor-pointer disabled:opacity-50"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Tekrar Dene</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDismissFailedMessage(msg.id)}
+                        className="font-medium text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200 cursor-pointer"
+                      >
+                        Kaldır
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -415,40 +673,19 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
               <TalkoAiAvatar size="xs" className="mb-0.5" />
               <div className="max-w-[88%] sm:max-w-[78%] rounded-[22px] rounded-bl-[6px] px-3.5 py-2.5 bg-white dark:bg-[#132033] border border-blue-200/80 dark:border-blue-900/60 shadow-2xs">
                 {streamPhase === 'preparing' && !streamingText ? (
-                  <div className="flex items-center gap-2 py-1 text-sm text-gray-600 dark:text-slate-300">
-                    <span>Yanıt hazırlanıyor</span>
-                    <span className="inline-flex items-center gap-1" aria-hidden="true">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#0066FF] animate-bounce [animation-delay:-0.2s] motion-reduce:animate-none" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#0066FF] animate-bounce [animation-delay:-0.1s] motion-reduce:animate-none" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#0066FF] animate-bounce motion-reduce:animate-none" />
-                    </span>
+                  <div
+                    role="status"
+                    aria-label="Talko Spark yanıt hazırlıyor"
+                    className="inline-flex items-center gap-1.5 py-1.5 px-1"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-[#0066FF] animate-bounce [animation-delay:-0.2s] motion-reduce:animate-none" />
+                    <span className="w-2 h-2 rounded-full bg-[#0066FF] animate-bounce [animation-delay:-0.1s] motion-reduce:animate-none" />
+                    <span className="w-2 h-2 rounded-full bg-[#0066FF] animate-bounce motion-reduce:animate-none" />
                   </div>
                 ) : (
                   <TalkoMarkdown content={streamingText} isStreaming tone="incoming" />
                 )}
               </div>
-            </div>
-          )}
-
-          {streamError && (
-            <div
-              role="alert"
-              className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3 flex items-center justify-between gap-3 text-xs text-red-700 dark:text-red-300"
-            >
-              <div className="flex items-start gap-2 min-w-0">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span className="break-words">{streamError}</span>
-              </div>
-              {lastFailedPrompt && (
-                <button
-                  type="button"
-                  onClick={() => void executeSend(lastFailedPrompt)}
-                  className="min-h-[36px] px-3 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Tekrar Dene</span>
-                </button>
-              )}
             </div>
           )}
 
@@ -458,6 +695,25 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
 
       {/* Composer */}
       <footer className="shrink-0 bg-white dark:bg-gray-900 border-t border-gray-100 dark:border-gray-800 px-3 sm:px-4 py-2.5">
+        {composerError && (
+          <div
+            role="alert"
+            className="max-w-3xl mx-auto mb-2 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 px-3 py-2 flex items-center justify-between gap-2 text-xs text-red-700 dark:text-red-300"
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{composerError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setComposerError(null)}
+              aria-label="Hata mesajını kapat"
+              className="p-0.5 text-red-500 hover:text-red-700 cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         {pendingImage && (
           <div className="max-w-3xl mx-auto mb-2 flex items-center gap-2.5 p-2 rounded-xl bg-gray-100 dark:bg-gray-800">
             <img
@@ -470,7 +726,7 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
             </span>
             <button
               type="button"
-              onClick={clearImage}
+              onClick={() => clearImage(true)}
               aria-label="Görseli kaldır"
               className="min-w-[36px] min-h-[36px] rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700 cursor-pointer"
             >

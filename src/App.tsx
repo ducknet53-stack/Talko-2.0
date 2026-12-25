@@ -379,6 +379,9 @@ export default function App() {
   const failedMessagesByTargetRef = useRef<Record<string, ChatMessageItem[]>>(
     {}
   );
+  const failedImageFilesByIdRef = useRef<
+    Map<string, { file: File; previewUrl: string }>
+  >(new Map());
   const wasBannedRef = useRef(false);
 
   useEffect(() => {
@@ -2316,7 +2319,13 @@ export default function App() {
           }
           setGroupAiStreamsByConv((prev) => {
             const current = prev[convId];
-            if (!current || current.requestId !== requestId) return prev;
+            if (
+              !current ||
+              (current.requestId !== requestId &&
+                !current.requestId.startsWith('pending-'))
+            ) {
+              return prev;
+            }
             const next = { ...prev };
             delete next[convId];
             return next;
@@ -2850,6 +2859,29 @@ export default function App() {
 
       setActiveMessages((prev) => mergeAndSortMessages([...prev, optimisticMsg]));
 
+      const optimisticTargetIsGroup = currentConvId
+        ? conversations.find((c) => c.id === currentConvId)?.isGroup ??
+          workspaceModeRef.current === 'group'
+        : workspaceModeRef.current === 'group';
+      const pendingAiRequestId =
+        currentConvId && optimisticTargetIsGroup && hasTalkoAiMention(body)
+          ? `pending-${tempId}`
+          : null;
+
+      if (pendingAiRequestId && currentConvId) {
+        setGroupAiStreamsByConv((prev) => ({
+          ...prev,
+          [currentConvId]: {
+            conversationId: currentConvId,
+            requestId: pendingAiRequestId,
+            phase: 'preparing',
+            text: '',
+            lastSeq: 0,
+            updatedAt: Date.now(),
+          },
+        }));
+      }
+
       const { message, error } = await sendPersistentMessage({
         currentUserId: userId,
         recipientId,
@@ -2866,6 +2898,15 @@ export default function App() {
           selectedUserRef.current?.id === recipientId;
 
       if (error || !message) {
+        if (pendingAiRequestId && currentConvId) {
+          setGroupAiStreamsByConv((prev) => {
+            const current = prev[currentConvId];
+            if (!current || current.requestId !== pendingAiRequestId) return prev;
+            const next = { ...prev };
+            delete next[currentConvId];
+            return next;
+          });
+        }
         const failedMsg: ChatMessageItem = {
           ...optimisticMsg,
           status: 'failed',
@@ -2988,6 +3029,11 @@ export default function App() {
   );
 
   const handleDismissFailedMessage = useCallback((messageId: string) => {
+    const savedImg = failedImageFilesByIdRef.current.get(messageId);
+    if (savedImg) {
+      URL.revokeObjectURL(savedImg.previewUrl);
+      failedImageFilesByIdRef.current.delete(messageId);
+    }
     const convId = activeConversationIdRef.current;
     const recipientId = selectedUserRef.current?.id ?? null;
     for (const key of [
@@ -3009,20 +3055,12 @@ export default function App() {
     setSendError(null);
   }, []);
 
-  const handleRetryFailedMessage = useCallback(
-    async (msg: ChatMessageItem): Promise<boolean> => {
-      if (!msg.body?.trim()) return false;
-      handleDismissFailedMessage(msg.id);
-      return handleSendMessage(msg.body);
-    },
-    [handleDismissFailedMessage, handleSendMessage]
-  );
-
   const handleSendImage = useCallback(
     async (file: File, caption: string): Promise<boolean> => {
       const userId = session?.user?.id;
       const recipientId = selectedUserRef.current?.id ?? null;
       const currentConvId = activeConversationIdRef.current;
+      const targetKey = getChatTargetKey(currentConvId, recipientId);
 
       if (moderationStatus.activeBan) {
         setSendError('Hesabınız banlı olduğu için görsel gönderemezsiniz.');
@@ -3063,6 +3101,52 @@ export default function App() {
       setSendError(null);
       setUploadingImage(true);
 
+      // Optimistic preview + immediate Spark bubble strictly scoped to group @TalkoSpark image sends
+      const isSparkGroupImage = Boolean(
+        currentConvId &&
+          (currentChat?.isGroup ?? workspaceModeRef.current === 'group') &&
+          hasTalkoAiMention(caption)
+      );
+      let tempId: string | null = null;
+      let localPreviewUrl: string | null = null;
+      let pendingAiRequestId: string | null = null;
+      let optimisticImgMsg: ChatMessageItem | null = null;
+
+      if (isSparkGroupImage && currentConvId) {
+        const nowIso = new Date().toISOString();
+        tempId = `temp-img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        localPreviewUrl = URL.createObjectURL(file);
+        pendingAiRequestId = `pending-${tempId}`;
+        optimisticImgMsg = {
+          id: tempId,
+          conversationId: currentConvId,
+          senderId: userId,
+          body: caption.trim(),
+          messageType: 'image',
+          mediaUrl: localPreviewUrl,
+          mediaMime: file.type,
+          mediaSize: file.size,
+          createdAt: nowIso,
+          timestamp: formatMessageTime(nowIso),
+          direction: 'outgoing',
+          status: 'sending',
+        };
+        setActiveMessages((prev) =>
+          mergeAndSortMessages([...prev, optimisticImgMsg!])
+        );
+        setGroupAiStreamsByConv((prev) => ({
+          ...prev,
+          [currentConvId]: {
+            conversationId: currentConvId,
+            requestId: pendingAiRequestId!,
+            phase: 'preparing',
+            text: '',
+            lastSeq: 0,
+            updatedAt: Date.now(),
+          },
+        }));
+      }
+
       const { message, error } = await sendDirectImageMessage({
         currentUserId: userId,
         recipientId,
@@ -3080,7 +3164,42 @@ export default function App() {
           selectedUserRef.current?.id === recipientId;
 
       if (error || !message) {
-        if (isStillOnSameTarget) {
+        if (tempId && optimisticImgMsg && localPreviewUrl && currentConvId) {
+          if (pendingAiRequestId) {
+            setGroupAiStreamsByConv((prev) => {
+              const current = prev[currentConvId];
+              if (!current || current.requestId !== pendingAiRequestId) return prev;
+              const next = { ...prev };
+              delete next[currentConvId];
+              return next;
+            });
+          }
+          const failedImgMsg: ChatMessageItem = {
+            ...optimisticImgMsg,
+            status: 'failed',
+          };
+          failedImageFilesByIdRef.current.set(tempId, {
+            file,
+            previewUrl: localPreviewUrl,
+          });
+          if (targetKey) {
+            const existingFailed =
+              failedMessagesByTargetRef.current[targetKey] ?? [];
+            failedMessagesByTargetRef.current[targetKey] = mergeAndSortMessages([
+              ...existingFailed.filter((m) => m.id !== tempId),
+              failedImgMsg,
+            ]);
+          }
+          if (isStillOnSameTarget) {
+            setActiveMessages((prev) =>
+              mergeAndSortMessages([
+                ...prev.filter((m) => m.id !== tempId),
+                failedImgMsg,
+              ])
+            );
+            setSendError(error || 'Görsel gönderilemedi.');
+          }
+        } else if (isStillOnSameTarget) {
           setSendError(error || 'Görsel gönderilemedi.');
         }
         if (
@@ -3100,7 +3219,14 @@ export default function App() {
         return false;
       }
 
-      const persistedItem = mapMessageRecordToItem(message, userId);
+      const rawPersisted = mapMessageRecordToItem(message, userId);
+      const persistedItem: ChatMessageItem =
+        localPreviewUrl && !rawPersisted.mediaUrl
+          ? { ...rawPersisted, mediaUrl: localPreviewUrl }
+          : rawPersisted;
+      if (localPreviewUrl && rawPersisted.mediaUrl) {
+        URL.revokeObjectURL(localPreviewUrl);
+      }
       notifyMessageSentSound(message.id);
 
       if (
@@ -3118,7 +3244,10 @@ export default function App() {
         activeConversationIdRef.current === message.conversation_id
       ) {
         setActiveMessages((prev) =>
-          mergeAndSortMessages([...prev, persistedItem])
+          mergeAndSortMessages([
+            ...(tempId ? prev.filter((m) => m.id !== tempId) : prev),
+            persistedItem,
+          ])
         );
       }
 
@@ -3181,6 +3310,21 @@ export default function App() {
       refreshModerationStatus,
       session?.user?.id,
     ]
+  );
+
+  const handleRetryFailedMessage = useCallback(
+    async (msg: ChatMessageItem): Promise<boolean> => {
+      const savedImg = failedImageFilesByIdRef.current.get(msg.id);
+      if (msg.messageType === 'image' && savedImg) {
+        const fileToRetry = savedImg.file;
+        handleDismissFailedMessage(msg.id);
+        return handleSendImage(fileToRetry, msg.body || '');
+      }
+      if (!msg.body?.trim()) return false;
+      handleDismissFailedMessage(msg.id);
+      return handleSendMessage(msg.body);
+    },
+    [handleDismissFailedMessage, handleSendImage, handleSendMessage]
   );
 
   const handleSendVoice = useCallback(

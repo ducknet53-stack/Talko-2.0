@@ -53,6 +53,7 @@ import {
 import {
   extractActionFromMetadata,
   extractPollIdFromMetadata,
+  hasTalkoAiMention,
 } from '../lib/talkoAi';
 import { getChatThemeOption } from '../lib/winterFestival';
 import type {
@@ -482,11 +483,13 @@ const ChatImageBubbleContent: React.FC<{
   }
 
   const isLoaded = loadStatus === 'loaded' && Boolean(resolvedUrl);
+  const isUploadingOptimistic =
+    msg.status === 'sending' && Boolean(resolvedUrl);
 
   return (
     <div
       className={
-        isLoaded
+        isLoaded || isUploadingOptimistic
           ? 'relative max-w-full overflow-hidden rounded-[16px]'
           : `relative w-[224px] sm:w-[264px] h-[176px] sm:h-[208px] max-w-full rounded-[16px] overflow-hidden ${
               isOutgoing
@@ -495,7 +498,7 @@ const ChatImageBubbleContent: React.FC<{
             }`
       }
     >
-      {!isLoaded && (
+      {!isLoaded && !isUploadingOptimistic && (
         <div
           aria-live="polite"
           className={`absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 text-xs px-3 text-center ${
@@ -511,12 +514,22 @@ const ChatImageBubbleContent: React.FC<{
         </div>
       )}
 
+      {isUploadingOptimistic && (
+        <div
+          aria-live="polite"
+          className="absolute inset-0 z-10 bg-black/45 backdrop-blur-[1px] flex flex-col items-center justify-center gap-1.5 text-white rounded-[16px]"
+        >
+          <Loader2 className="w-5 h-5 animate-spin" />
+          <span className="text-[11px] font-medium">Yükleniyor...</span>
+        </div>
+      )}
+
       {resolvedUrl && (
         <button
           type="button"
-          disabled={!isLoaded}
+          disabled={!isLoaded || isUploadingOptimistic}
           onClick={() => {
-            if (!isLoaded || !resolvedUrl) return;
+            if (!isLoaded || isUploadingOptimistic || !resolvedUrl) return;
             onOpenLightbox({
               url: resolvedUrl,
               mediaPath: msg.mediaPath,
@@ -525,9 +538,11 @@ const ChatImageBubbleContent: React.FC<{
           }}
           aria-label="Görseli tam ekranda aç"
           className={`block max-w-full rounded-[16px] overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
-            isLoaded
+            isLoaded && !isUploadingOptimistic
               ? 'cursor-zoom-in'
-              : 'w-full h-full pointer-events-none'
+              : isUploadingOptimistic
+                ? 'cursor-default'
+                : 'w-full h-full pointer-events-none'
           }`}
         >
           <img
@@ -542,7 +557,7 @@ const ChatImageBubbleContent: React.FC<{
             onLoad={handleImageLoad}
             onError={handleImageError}
             className={
-              isLoaded
+              isLoaded || isUploadingOptimistic
                 ? 'block w-auto h-auto max-w-full sm:max-w-[292px] max-h-[300px] sm:max-h-[340px] object-contain rounded-[16px] opacity-100 transition-opacity duration-200'
                 : 'block w-full h-full object-cover opacity-0 pointer-events-none'
             }
@@ -1335,9 +1350,23 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setLocalMediaError(null);
     const captionToSend = draft.trim();
     const fileToSend = pendingImage.file;
+    const isSparkGroupImage =
+      mode === 'group' && hasTalkoAiMention(captionToSend);
+
+    if (isSparkGroupImage) {
+      clearPendingImage();
+      setDraft('');
+      setMentionMatch(null);
+      setMentionDismissed(false);
+      requestAnimationFrame(() => {
+        if (textareaRef.current) {
+          textareaRef.current.style.height = '44px';
+        }
+      });
+    }
 
     const ok = await onSendImage(fileToSend, captionToSend);
-    if (ok) {
+    if (!isSparkGroupImage && ok) {
       clearPendingImage();
       setDraft('');
       requestAnimationFrame(() => {
@@ -1350,6 +1379,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     clearPendingImage,
     draft,
     hasTarget,
+    mode,
     onSendImage,
     pendingImage,
     stopTyping,
