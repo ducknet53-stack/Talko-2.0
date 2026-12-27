@@ -146,3 +146,75 @@ export async function isConversationMember(
   if (error || !data) return false;
   return true;
 }
+
+export interface StaffAuthCheckResult extends AuthCheckResult {
+  role: 'moderator' | 'admin' | null;
+}
+
+export async function requireStaffUser(
+  req: Request
+): Promise<StaffAuthCheckResult> {
+  const auth = await requireAuthenticatedUser(req);
+  if (!auth.user) {
+    return {
+      ...auth,
+      role: null,
+    };
+  }
+
+  const admin = getSupabaseAdmin();
+  if (!admin) {
+    return {
+      user: null,
+      token: null,
+      role: null,
+      error: 'Sunucu Supabase bağlantısı yapılandırılmadı.',
+      status: 503,
+    };
+  }
+
+  try {
+    const { data: profile, error } = await admin
+      .from('profiles')
+      .select('role')
+      .eq('id', auth.user.id)
+      .maybeSingle();
+
+    if (error || !profile) {
+      return {
+        user: null,
+        token: null,
+        role: null,
+        error: 'Kullanıcı yetkisi doğrulanamadı.',
+        status: 403,
+      };
+    }
+
+    const role = profile.role;
+    if (role !== 'moderator' && role !== 'admin') {
+      return {
+        user: null,
+        token: null,
+        role: null,
+        error: 'Bu işlem için moderatör veya yönetici yetkisi gerekir.',
+        status: 403,
+      };
+    }
+
+    return {
+      user: auth.user,
+      token: auth.token,
+      role,
+      error: null,
+      status: 200,
+    };
+  } catch {
+    return {
+      user: null,
+      token: null,
+      role: null,
+      error: 'Yetki kontrolü sırasında beklenmeyen bir hata oluştu.',
+      status: 500,
+    };
+  }
+}

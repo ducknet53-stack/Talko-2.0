@@ -43,6 +43,7 @@ import {
   fetchStaffUsers,
   formatModerationDateTime,
   formatModerationDuration,
+  isSparkDmLogConversationId,
   moderationMuteUser,
   moderationUnmuteUser,
   reviewModerationReport,
@@ -1491,6 +1492,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                           </span>
                                         )}
                                       </span>
+                                      {isSparkDmLogConversationId(conv.conversationId) && (
+                                        <span className="px-1.5 py-0.5 rounded-md bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 text-[10px] font-bold shrink-0">
+                                          Spark DM
+                                        </span>
+                                      )}
                                     </div>
                                   )}
                                 </div>
@@ -1666,6 +1672,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                               <p className="text-[11px] text-gray-500 dark:text-gray-400">
                                 Toplam {selectedChatConversation.messageCount}{' '}
                                 mesaj • Kronolojik geçmiş
+                                {isSparkDmLogConversationId(
+                                  selectedChatConversation.conversationId
+                                )
+                                  ? ' • Talko Spark DM'
+                                  : ''}
                               </p>
                             </div>
                           </div>
@@ -1823,7 +1834,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                             <ImageIcon className="w-3 h-3" />
                                             <span>Fotoğraf</span>
                                           </span>
-                                          {msg.mediaUrl && (
+                                          {msg.mediaUrl ? (
                                             <div>
                                               <button
                                                 type="button"
@@ -1842,7 +1853,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                                 />
                                               </button>
                                             </div>
-                                          )}
+                                          ) : isSparkDmLogConversationId(
+                                              selectedChatConversation.conversationId
+                                            ) ? (
+                                            <p className="text-[11px] italic text-gray-400">
+                                              Görsel eki (sunucuda saklanmıyor)
+                                            </p>
+                                          ) : null}
                                         </div>
                                       )}
 

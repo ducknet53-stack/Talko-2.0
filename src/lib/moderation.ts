@@ -908,6 +908,137 @@ async function mapGroupedMessageRowsWithSignedMedia(
   return messages;
 }
 
+export const SPARK_DM_LOG_PREFIX = 'spark_dm:';
+
+export function isSparkDmLogConversationId(
+  conversationId: string | null | undefined
+): boolean {
+  return Boolean(conversationId && conversationId.startsWith(SPARK_DM_LOG_PREFIX));
+}
+
+async function getCurrentAccessToken(): Promise<string | null> {
+  if (!supabase) return null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    return data.session?.access_token ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchSparkDmLogConversations(params?: {
+  search?: string;
+  limit?: number;
+}): Promise<AdminChatLogConversation[]> {
+  const token = await getCurrentAccessToken();
+  if (!token) return [];
+
+  try {
+    const qs = new URLSearchParams();
+    if (params?.search?.trim()) {
+      qs.set('search', params.search.trim());
+    }
+    if (params?.limit) {
+      qs.set('limit', String(params.limit));
+    }
+    const queryString = qs.toString();
+    const res = await fetch(
+      `/api/staff/chat-logs/spark-dm${queryString ? `?${queryString}` : ''}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      conversations?: Array<Record<string, unknown>>;
+    };
+    const rows = Array.isArray(json.conversations) ? json.conversations : [];
+    return mapGroupedConversationRows(rows);
+  } catch {
+    return [];
+  }
+}
+
+async function fetchSparkDmLogMessages(params: {
+  conversationId: string;
+  limit?: number;
+}): Promise<{ messages: AdminChatLogMessage[]; error: string | null }> {
+  const token = await getCurrentAccessToken();
+  if (!token) {
+    return {
+      messages: [],
+      error: 'Oturum doğrulanamadı. Lütfen yeniden giriş yapın.',
+    };
+  }
+
+  const userId = params.conversationId.slice(SPARK_DM_LOG_PREFIX.length).trim();
+  if (!userId) {
+    return {
+      messages: [],
+      error: 'Geçersiz Talko Spark konuşma kimliği.',
+    };
+  }
+
+  try {
+    const qs = new URLSearchParams();
+    qs.set('limit', String(params.limit ?? 500));
+    const res = await fetch(
+      `/api/staff/chat-logs/spark-dm/${encodeURIComponent(userId)}/messages?${qs.toString()}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+    const json = (await res.json().catch(() => ({}))) as {
+      messages?: Array<Record<string, unknown>>;
+      error?: string;
+    };
+    if (!res.ok) {
+      return {
+        messages: [],
+        error: json.error || 'Talko Spark mesajları yüklenemedi.',
+      };
+    }
+    const rows = Array.isArray(json.messages) ? json.messages : [];
+    const messages = await mapGroupedMessageRowsWithSignedMedia(
+      rows,
+      params.conversationId,
+      'fetchSparkDmLogMessages'
+    );
+    return { messages, error: null };
+  } catch (err) {
+    logSupabaseError('fetchSparkDmLogMessages exception', err);
+    return {
+      messages: [],
+      error: 'Talko Spark mesajları alınırken bağlantı hatası oluştu.',
+    };
+  }
+}
+
+function mergeAndSortChatLogConversations(
+  existingConvs: AdminChatLogConversation[],
+  sparkConvs: AdminChatLogConversation[],
+  limit = 150
+): AdminChatLogConversation[] {
+  if (sparkConvs.length === 0) return existingConvs;
+  const seen = new Set<string>();
+  const combined: AdminChatLogConversation[] = [];
+  for (const conv of [...existingConvs, ...sparkConvs]) {
+    if (!conv.conversationId || seen.has(conv.conversationId)) continue;
+    seen.add(conv.conversationId);
+    combined.push(conv);
+  }
+  combined.sort((a, b) => {
+    const msA = Date.parse(a.lastMessageAt || a.createdAt || '');
+    const msB = Date.parse(b.lastMessageAt || b.createdAt || '');
+    return (Number.isFinite(msB) ? msB : 0) - (Number.isFinite(msA) ? msA : 0);
+  });
+  return combined.slice(0, limit);
+}
+
 export async function fetchAdminChatLogConversations(params?: {
   search?: string;
   typeFilter?: AdminChatLogTypeFilter;
@@ -920,15 +1051,23 @@ export async function fetchAdminChatLogConversations(params?: {
     };
   }
 
+  const limit = params?.limit ?? 150;
+  const typeFilter = params?.typeFilter ?? 'all';
+  const includeSparkDm = typeFilter !== 'group';
+
   try {
-    const { data, error } = await supabase.rpc(
-      'admin_list_chat_log_conversations',
-      {
+    const [rpcRes, sparkConvs] = await Promise.all([
+      supabase.rpc('admin_list_chat_log_conversations', {
         p_search: params?.search?.trim() || null,
-        p_type: params?.typeFilter ?? 'all',
-        p_limit: params?.limit ?? 150,
-      }
-    );
+        p_type: typeFilter,
+        p_limit: limit,
+      }),
+      includeSparkDm
+        ? fetchSparkDmLogConversations({ search: params?.search, limit })
+        : Promise.resolve([]),
+    ]);
+
+    const { data, error } = rpcRes;
 
     if (error) {
       logSupabaseError('admin_list_chat_log_conversations', error);
@@ -946,8 +1085,9 @@ export async function fetchAdminChatLogConversations(params?: {
     }
 
     const rows = (data as Array<Record<string, unknown>> | null) ?? [];
+    const baseConvs = mapGroupedConversationRows(rows);
     return {
-      conversations: mapGroupedConversationRows(rows),
+      conversations: mergeAndSortChatLogConversations(baseConvs, sparkConvs, limit),
       error: null,
     };
   } catch (err) {
@@ -963,6 +1103,10 @@ export async function fetchAdminConversationMessages(params: {
   conversationId: string;
   limit?: number;
 }): Promise<{ messages: AdminChatLogMessage[]; error: string | null }> {
+  if (isSparkDmLogConversationId(params.conversationId)) {
+    return fetchSparkDmLogMessages(params);
+  }
+
   if (!supabase) {
     return {
       messages: [],
@@ -1023,15 +1167,23 @@ export async function fetchStaffChatLogConversations(params?: {
     };
   }
 
+  const limit = params?.limit ?? 150;
+  const typeFilter = params?.typeFilter ?? 'all';
+  const includeSparkDm = typeFilter !== 'group';
+
   try {
-    const { data, error } = await supabase.rpc(
-      'staff_list_chat_log_conversations',
-      {
+    const [rpcRes, sparkConvs] = await Promise.all([
+      supabase.rpc('staff_list_chat_log_conversations', {
         p_search: params?.search?.trim() || null,
-        p_type: params?.typeFilter ?? 'all',
-        p_limit: params?.limit ?? 150,
-      }
-    );
+        p_type: typeFilter,
+        p_limit: limit,
+      }),
+      includeSparkDm
+        ? fetchSparkDmLogConversations({ search: params?.search, limit })
+        : Promise.resolve([]),
+    ]);
+
+    const { data, error } = rpcRes;
 
     if (error) {
       logSupabaseError('staff_list_chat_log_conversations', error);
@@ -1049,8 +1201,9 @@ export async function fetchStaffChatLogConversations(params?: {
     }
 
     const rows = (data as Array<Record<string, unknown>> | null) ?? [];
+    const baseConvs = mapGroupedConversationRows(rows);
     return {
-      conversations: mapGroupedConversationRows(rows),
+      conversations: mergeAndSortChatLogConversations(baseConvs, sparkConvs, limit),
       error: null,
     };
   } catch (err) {
@@ -1066,6 +1219,10 @@ export async function fetchStaffConversationMessages(params: {
   conversationId: string;
   limit?: number;
 }): Promise<{ messages: AdminChatLogMessage[]; error: string | null }> {
+  if (isSparkDmLogConversationId(params.conversationId)) {
+    return fetchSparkDmLogMessages(params);
+  }
+
   if (!supabase) {
     return {
       messages: [],

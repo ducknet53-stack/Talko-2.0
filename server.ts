@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerTalkoAiRoutes } from './server/talkoAi.ts';
+import { registerStaffChatLogRoutes } from './server/staffChatLogs.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +22,7 @@ async function startServer() {
   });
 
   registerTalkoAiRoutes(app);
+  registerStaffChatLogRoutes(app);
 
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');

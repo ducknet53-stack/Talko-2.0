@@ -27,6 +27,7 @@ import {
   fetchStaffReports,
   fetchStaffUsers,
   formatModerationDateTime,
+  isSparkDmLogConversationId,
   moderationMuteUser,
   moderationUnmuteUser,
   reviewModerationReport,
@@ -1065,6 +1066,11 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
                                           </span>
                                         )}
                                       </span>
+                                      {isSparkDmLogConversationId(conv.conversationId) && (
+                                        <span className="px-1.5 py-0.5 rounded-md bg-sky-100 dark:bg-sky-900/50 text-sky-700 dark:text-sky-300 text-[10px] font-bold shrink-0">
+                                          Spark DM
+                                        </span>
+                                      )}
                                     </div>
                                   )}
                                 </div>
@@ -1240,6 +1246,11 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
                               <p className="text-[11px] text-gray-500 dark:text-gray-400">
                                 Toplam {selectedChatConversation.messageCount}{' '}
                                 mesaj • Kronolojik geçmiş
+                                {isSparkDmLogConversationId(
+                                  selectedChatConversation.conversationId
+                                )
+                                  ? ' • Talko Spark DM'
+                                  : ''}
                               </p>
                             </div>
                           </div>
@@ -1398,7 +1409,7 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
                                               <ImageIcon className="w-3 h-3" />
                                               <span>Fotoğraf</span>
                                             </span>
-                                            {msg.mediaUrl && (
+                                            {msg.mediaUrl ? (
                                               <div>
                                                 <button
                                                   type="button"
@@ -1417,7 +1428,13 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
                                                   />
                                                 </button>
                                               </div>
-                                            )}
+                                            ) : isSparkDmLogConversationId(
+                                                selectedChatConversation.conversationId
+                                              ) ? (
+                                              <p className="text-[11px] italic text-gray-400">
+                                                Görsel eki (sunucuda saklanmıyor)
+                                              </p>
+                                            ) : null}
                                           </div>
                                         )}
 
@@ -1432,18 +1449,22 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
                                         ) : null}
                                       </div>
 
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          clearFeedback();
-                                          setEscalateLog(msg);
-                                          setEscalateReason('');
-                                        }}
-                                        className="min-h-[30px] px-2.5 py-1 rounded-xl border border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-950/60 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 self-start"
-                                      >
-                                        <Flag className="w-3 h-3" />
-                                        <span>İncelemeye Gönder</span>
-                                      </button>
+                                      {!isSparkDmLogConversationId(
+                                        selectedChatConversation.conversationId
+                                      ) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            clearFeedback();
+                                            setEscalateLog(msg);
+                                            setEscalateReason('');
+                                          }}
+                                          className="min-h-[30px] px-2.5 py-1 rounded-xl border border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-950/60 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0 self-start"
+                                        >
+                                          <Flag className="w-3 h-3" />
+                                          <span>İncelemeye Gönder</span>
+                                        </button>
+                                      )}
                                     </div>
                                   )}
                                 </div>
