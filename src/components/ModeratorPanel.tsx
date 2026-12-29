@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowLeftRight,
+  Ban,
   CheckCircle2,
   ChevronRight,
   ClipboardList,
@@ -13,6 +14,7 @@ import {
   Loader2,
   MessageSquareText,
   RefreshCw,
+  RotateCcw,
   Search,
   Shield,
   Users,
@@ -28,7 +30,9 @@ import {
   fetchStaffUsers,
   formatModerationDateTime,
   isSparkDmLogConversationId,
+  moderationBanUser,
   moderationMuteUser,
+  moderationUnbanUser,
   moderationUnmuteUser,
   reviewModerationReport,
   submitMessageReport,
@@ -74,6 +78,8 @@ const TIMED_MUTE_PRESETS: Array<{ label: string; minutes: number }> = [
 ];
 
 const AUDIT_EVENT_LABELS: Partial<Record<AuditEventType, string>> = {
+  user_banned: 'Ban Uygulandı',
+  user_unbanned: 'Ban Kaldırıldı',
   user_muted: 'Süreli Susturma Uygulandı',
   user_unmuted: 'Susturma Kaldırıldı',
   report_created: 'Mesaj İncelemeye Gönderildi',
@@ -138,6 +144,11 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
   const [customMinutes, setCustomMinutes] = useState('30');
   const [muteReason, setMuteReason] = useState('');
   const [submittingMute, setSubmittingMute] = useState(false);
+
+  // Permanent ban modal state
+  const [banTarget, setBanTarget] = useState<TimedMuteTarget | null>(null);
+  const [banReason, setBanReason] = useState('');
+  const [submittingBan, setSubmittingBan] = useState(false);
 
   // Escalate message to moderation review state
   const [escalateLog, setEscalateLog] = useState<AdminChatLogMessage | null>(null);
@@ -347,6 +358,56 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
       return;
     }
     setFeedbackSuccess(`${user.displayName} kullanıcısının susturması kaldırıldı.`);
+    await Promise.all([loadUsers(), onModerationMutated()]);
+  };
+
+  const openBanDialog = (target: TimedMuteTarget) => {
+    clearFeedback();
+    setBanTarget(target);
+    setBanReason('');
+  };
+
+  const handleSubmitBan = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!banTarget || submittingBan) return;
+
+    const trimmedReason = banReason.trim();
+    if (!trimmedReason) {
+      setFeedbackError('Lütfen ban nedenini yazın.');
+      return;
+    }
+
+    setSubmittingBan(true);
+    clearFeedback();
+    const res = await moderationBanUser({
+      userId: banTarget.id,
+      reason: trimmedReason,
+      durationMinutes: null,
+    });
+    setSubmittingBan(false);
+
+    if (!res.ok) {
+      setFeedbackError(res.error || 'Kullanıcı banlanamadı.');
+      return;
+    }
+
+    setFeedbackSuccess(`${banTarget.displayName} süresiz olarak banlandı.`);
+    setBanTarget(null);
+    setBanReason('');
+    await Promise.all([loadUsers(), onModerationMutated()]);
+  };
+
+  const handleUnban = async (user: StaffManagedUser) => {
+    if (actionBusyKey || user.role !== 'user' || user.isOfficial) return;
+    clearFeedback();
+    setActionBusyKey(`unban-${user.id}`);
+    const res = await moderationUnbanUser(user.id);
+    setActionBusyKey(null);
+    if (!res.ok) {
+      setFeedbackError(res.error || 'Ban kaldırılamadı.');
+      return;
+    }
+    setFeedbackSuccess(`${user.displayName} kullanıcısının banı kaldırıldı.`);
     await Promise.all([loadUsers(), onModerationMutated()]);
   };
 
@@ -639,6 +700,16 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
                               @{u.username}
                             </p>
 
+                            {isBanned && (
+                              <p className="text-[11px] text-red-600 dark:text-red-400">
+                                Ban:{' '}
+                                {u.banIsPermanent
+                                  ? 'Süresiz'
+                                  : `Bitiş: ${formatModerationDateTime(u.banExpiresAt)}`}
+                                {u.banReason ? ` — ${u.banReason}` : ''}
+                              </p>
+                            )}
+
                             {isMuted && (
                               <p className="text-[11px] text-amber-700 dark:text-amber-300">
                                 Susturma:{' '}
@@ -678,6 +749,34 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
                               >
                                 <VolumeX className="w-3.5 h-3.5" />
                                 <span>Süreli Sustur</span>
+                              </button>
+                            )}
+
+                            {isBanned ? (
+                              <button
+                                type="button"
+                                disabled={Boolean(actionBusyKey)}
+                                onClick={() => void handleUnban(u)}
+                                className="min-h-[34px] px-3 py-1 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>Banı Kaldır</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={Boolean(actionBusyKey)}
+                                onClick={() =>
+                                  openBanDialog({
+                                    id: u.id,
+                                    displayName: u.displayName,
+                                    username: u.username,
+                                  })
+                                }
+                                className="min-h-[34px] px-3 py-1 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50/70 dark:bg-red-950/25 text-red-600 dark:text-red-400 hover:bg-red-100 dark:hover:bg-red-950/50 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                                <span>Banla</span>
                               </button>
                             )}
                           </div>
@@ -1688,6 +1787,86 @@ export const ModeratorPanel: React.FC<ModeratorPanelProps> = ({
                 >
                   {submittingMute && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>Susturmayı Uygula</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Ban Modal */}
+      {banTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            if (!submittingBan) setBanTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 shadow-2xl p-5 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-base font-bold text-gray-900 dark:text-white flex items-center gap-2">
+                <Ban className="w-4 h-4 text-red-600 dark:text-red-400" />
+                <span>Kullanıcıyı Banla: {banTarget.displayName}</span>
+              </h3>
+              <button
+                type="button"
+                disabled={submittingBan}
+                onClick={() => setBanTarget(null)}
+                className="text-gray-400 hover:text-gray-600 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50/70 dark:bg-red-950/30 p-3 text-xs text-red-800 dark:text-red-200">
+              <p className="font-semibold">Süresiz Ban</p>
+              <p className="mt-0.5 text-[11px] text-red-700/90 dark:text-red-300/90">
+                Banlanan @{banTarget.username} hesabı ban kaldırılana kadar
+                uygulamaya giriş yapamaz ve mesaj gönderemez.
+              </p>
+            </div>
+
+            <form onSubmit={(e) => void handleSubmitBan(e)} className="space-y-3.5">
+              <div className="space-y-1">
+                <label
+                  htmlFor="mod-ban-reason"
+                  className="block text-xs font-semibold text-gray-700 dark:text-gray-300"
+                >
+                  Ban Nedeni
+                </label>
+                <textarea
+                  id="mod-ban-reason"
+                  rows={3}
+                  required
+                  maxLength={500}
+                  value={banReason}
+                  onChange={(e) => setBanReason(e.target.value)}
+                  placeholder="Ban nedenini yazın..."
+                  className="w-full px-3 py-2 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-xs text-gray-900 dark:text-white resize-none focus:ring-2 focus:ring-red-600 outline-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={submittingBan}
+                  onClick={() => setBanTarget(null)}
+                  className="min-h-[40px] px-4 rounded-xl border border-gray-200 dark:border-gray-700 text-xs font-semibold cursor-pointer"
+                >
+                  Vazgeç
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingBan || !banReason.trim()}
+                  className="min-h-[40px] px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {submittingBan && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Banı Uygula</span>
                 </button>
               </div>
             </form>

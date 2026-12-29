@@ -342,6 +342,142 @@ export async function adminUnbanUser(
   }
 }
 
+export async function moderationBanUser(params: {
+  userId: string;
+  reason: string;
+  durationMinutes?: number | null;
+}): Promise<{ ok: boolean; error: string | null }> {
+  if (!supabase) {
+    return { ok: false, error: 'Supabase bağlantısı henüz yapılandırılmadı.' };
+  }
+
+  const trimmedReason = params.reason.trim();
+  if (!trimmedReason) {
+    return { ok: false, error: 'Lütfen ban nedenini yazın.' };
+  }
+
+  const durationMinutes = params.durationMinutes ?? null;
+
+  try {
+    const { error } = await supabase.rpc('moderation_ban_user', {
+      p_user_id: params.userId,
+      p_reason: trimmedReason,
+      p_duration_minutes: durationMinutes,
+    });
+
+    if (!error) {
+      return { ok: true, error: null };
+    }
+
+    if (!isMissingModerationSchemaError(error)) {
+      logSupabaseError('moderation_ban_user', error);
+      return {
+        ok: false,
+        error: mapModerationError(error, 'Kullanıcı banlanamadı.'),
+      };
+    }
+
+    // Fallback when migration 20261229_moderator_ban_support.sql has not yet been applied
+    const token = await getCurrentAccessToken();
+    if (!token) {
+      return {
+        ok: false,
+        error: 'Oturum doğrulanamadı. Lütfen yeniden giriş yapın.',
+      };
+    }
+
+    const res = await fetch('/api/staff/moderation/ban', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        userId: params.userId,
+        reason: trimmedReason,
+        durationMinutes,
+      }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !json.ok) {
+      return {
+        ok: false,
+        error: json.error || 'Kullanıcı banlanamadı.',
+      };
+    }
+
+    return { ok: true, error: null };
+  } catch (err) {
+    logSupabaseError('moderationBanUser exception', err);
+    return { ok: false, error: 'Ban işlemi sırasında bağlantı hatası oluştu.' };
+  }
+}
+
+export async function moderationUnbanUser(
+  userId: string
+): Promise<{ ok: boolean; error: string | null }> {
+  if (!supabase) {
+    return { ok: false, error: 'Supabase bağlantısı henüz yapılandırılmadı.' };
+  }
+
+  try {
+    const { error } = await supabase.rpc('moderation_unban_user', {
+      p_user_id: userId,
+    });
+
+    if (!error) {
+      return { ok: true, error: null };
+    }
+
+    if (!isMissingModerationSchemaError(error)) {
+      logSupabaseError('moderation_unban_user', error);
+      return {
+        ok: false,
+        error: mapModerationError(error, 'Ban kaldırılamadı.'),
+      };
+    }
+
+    // Fallback when migration 20261229_moderator_ban_support.sql has not yet been applied
+    const token = await getCurrentAccessToken();
+    if (!token) {
+      return {
+        ok: false,
+        error: 'Oturum doğrulanamadı. Lütfen yeniden giriş yapın.',
+      };
+    }
+
+    const res = await fetch('/api/staff/moderation/unban', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ userId }),
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+    if (!res.ok || !json.ok) {
+      return {
+        ok: false,
+        error: json.error || 'Ban kaldırılamadı.',
+      };
+    }
+
+    return { ok: true, error: null };
+  } catch (err) {
+    logSupabaseError('moderationUnbanUser exception', err);
+    return {
+      ok: false,
+      error: 'Ban kaldırma sırasında bağlantı hatası oluştu.',
+    };
+  }
+}
+
 export async function moderationMuteUser(params: {
   userId: string;
   reason: string;
