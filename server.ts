@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { registerTalkoAiRoutes } from './server/talkoAi.ts';
 import { registerStaffChatLogRoutes } from './server/staffChatLogs.ts';
 import { registerStaffModerationRoutes } from './server/staffModeration.ts';
+import { registerGroupManagementRoutes } from './server/groupManagement.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,6 +26,7 @@ async function startServer() {
   registerTalkoAiRoutes(app);
   registerStaffChatLogRoutes(app);
   registerStaffModerationRoutes(app);
+  registerGroupManagementRoutes(app);
 
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');

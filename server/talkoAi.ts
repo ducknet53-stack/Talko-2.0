@@ -1470,7 +1470,12 @@ export function registerTalkoAiRoutes(app: Express): void {
         const contextLines = (recentMsgs || [])
           .slice()
           .reverse()
-          .filter((m) => !m.deleted_at && m.id !== triggerMessageId)
+          .filter(
+            (m) =>
+              !m.deleted_at &&
+              m.id !== triggerMessageId &&
+              m.message_type !== 'system'
+          )
           .map((m) => {
             const label = m.is_ai_message
               ? 'Talko Spark'

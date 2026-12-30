@@ -20,6 +20,7 @@ import {
   ImagePlus,
   Loader2,
   Lock,
+  LogOut,
   MessageSquarePlus,
   MoreVertical,
   Palette,
@@ -27,10 +28,14 @@ import {
   RefreshCw,
   RotateCcw,
   SendHorizontal,
+  ShieldCheck,
+  ShieldOff,
   Smile,
   Snowflake,
   Trash2,
   User,
+  UserMinus,
+  UserPlus,
   VolumeX,
   X,
 } from 'lucide-react';
@@ -218,12 +223,76 @@ const MAX_IMAGE_AUTO_RETRIES = 2;
 
 function isClusterableBubble(msg: ChatMessageItem): boolean {
   return (
+    msg.messageType !== 'system' &&
     !msg.deletedAt &&
     !msg.giftDeliveryId &&
     !msg.rewardShareId &&
     !msg.isAiMessage &&
     !extractPollIdFromMetadata(msg.aiMetadata)
   );
+}
+
+function getSystemPillAppearance(msg: ChatMessageItem): {
+  pillClass: string;
+  icon: 'removed' | 'promoted' | 'demoted' | 'joined' | 'left' | 'neutral';
+} {
+  const kind = msg.systemEvent?.kind;
+  const lowerBody = (msg.body ?? '').toLocaleLowerCase('tr-TR');
+
+  const resolvedKind =
+    kind ??
+    (lowerBody.includes('gruptan attı') || lowerBody.includes('gruptan çıkardı')
+      ? 'member_removed'
+      : lowerBody.includes('yardımcı yönetici yaptı') ||
+          lowerBody.includes('artık grup yöneticisi')
+        ? 'co_admin_promoted'
+        : lowerBody.includes('yardımcı yöneticiliğini aldı')
+          ? 'co_admin_demoted'
+          : lowerBody.includes('gruba katıldı')
+            ? 'member_joined'
+            : lowerBody.includes('gruptan ayrıldı')
+              ? 'member_left'
+              : undefined);
+
+  switch (resolvedKind) {
+    case 'member_removed':
+      return {
+        pillClass:
+          'bg-red-50/95 text-red-700 border-red-200/90 dark:bg-red-950/60 dark:text-red-300 dark:border-red-900/60',
+        icon: 'removed',
+      };
+    case 'co_admin_promoted':
+    case 'admin_transferred':
+      return {
+        pillClass:
+          'bg-emerald-50/95 text-emerald-700 border-emerald-200/90 dark:bg-emerald-950/55 dark:text-emerald-300 dark:border-emerald-900/60',
+        icon: 'promoted',
+      };
+    case 'co_admin_demoted':
+      return {
+        pillClass:
+          'bg-amber-50/95 text-amber-800 border-amber-200/90 dark:bg-amber-950/55 dark:text-amber-300 dark:border-amber-900/60',
+        icon: 'demoted',
+      };
+    case 'member_joined':
+      return {
+        pillClass:
+          'bg-slate-100/95 text-slate-700 border-slate-200/90 dark:bg-slate-800/85 dark:text-slate-200 dark:border-slate-700/75',
+        icon: 'joined',
+      };
+    case 'member_left':
+      return {
+        pillClass:
+          'bg-slate-100/95 text-slate-700 border-slate-200/90 dark:bg-slate-800/85 dark:text-slate-200 dark:border-slate-700/75',
+        icon: 'left',
+      };
+    default:
+      return {
+        pillClass:
+          'bg-slate-100/95 text-slate-700 border-slate-200/90 dark:bg-slate-800/85 dark:text-slate-200 dark:border-slate-700/75',
+        icon: 'neutral',
+      };
+  }
 }
 
 function isSameMessageCluster(
@@ -1686,6 +1755,21 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
   const getMessagePermissions = useCallback(
     (msg: ChatMessageItem) => {
+      if (msg.messageType === 'system') {
+        return {
+          isSystemMessage: true,
+          isAiMessage: false,
+          isOutgoing: false,
+          isDeleted: false,
+          groupSender: undefined,
+          canEdit: false,
+          canDelete: false,
+          canCopy: false,
+          canReport: false,
+          canViewProfile: false,
+          canOpenMenu: false,
+        };
+      }
       const isAiMessage = Boolean(msg.isAiMessage);
       const isOutgoing = isAiMessage ? false : msg.direction === 'outgoing';
       const isDeleted = Boolean(msg.deletedAt);
@@ -1744,6 +1828,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         );
 
       return {
+        isSystemMessage: false,
         isAiMessage,
         isOutgoing,
         isDeleted,
@@ -2161,12 +2246,78 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               {messages.map((msg, index) => {
                 const dateSeparatorLabel = dateSeparatorLabels[index] ?? null;
                 const {
+                  isSystemMessage,
                   isAiMessage,
                   isOutgoing,
                   isDeleted,
                   groupSender,
                   canOpenMenu: canOpenMessageMenu,
                 } = getMessagePermissions(msg);
+
+                if (isSystemMessage) {
+                  const pill = getSystemPillAppearance(msg);
+                  return (
+                    <React.Fragment key={msg.id}>
+                      {dateSeparatorLabel && (
+                        <div
+                          role="separator"
+                          aria-label={dateSeparatorLabel}
+                          className={`flex justify-center w-full px-2 ${
+                            index === 0 ? 'mt-0.5 mb-2.5' : 'mt-3.5 mb-2.5'
+                          }`}
+                        >
+                          <span className="inline-flex items-center px-3 py-1 rounded-full text-[11px] font-medium tracking-[0.01em] bg-white/85 dark:bg-[#131F33]/90 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/70 shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:shadow-none select-none">
+                            {dateSeparatorLabel}
+                          </span>
+                        </div>
+                      )}
+                      <div
+                        role="status"
+                        className={`flex justify-center w-full px-2 ${
+                          index === 0 || dateSeparatorLabel
+                            ? 'my-1.5'
+                            : 'mt-2.5 mb-1'
+                        }`}
+                      >
+                        <div
+                          className={`inline-flex items-center justify-center gap-1.5 max-w-[92%] sm:max-w-[82%] px-3.5 py-1.5 rounded-full border text-[11.5px] sm:text-xs font-medium leading-snug text-center shadow-[0_1px_2px_rgba(15,23,42,0.05)] dark:shadow-none select-none break-words [overflow-wrap:anywhere] ${pill.pillClass}`}
+                        >
+                          {pill.icon === 'removed' && (
+                            <UserMinus
+                              className="w-3.5 h-3.5 shrink-0 opacity-90"
+                              aria-hidden="true"
+                            />
+                          )}
+                          {pill.icon === 'promoted' && (
+                            <ShieldCheck
+                              className="w-3.5 h-3.5 shrink-0 opacity-90"
+                              aria-hidden="true"
+                            />
+                          )}
+                          {pill.icon === 'demoted' && (
+                            <ShieldOff
+                              className="w-3.5 h-3.5 shrink-0 opacity-90"
+                              aria-hidden="true"
+                            />
+                          )}
+                          {pill.icon === 'joined' && (
+                            <UserPlus
+                              className="w-3.5 h-3.5 shrink-0 opacity-85"
+                              aria-hidden="true"
+                            />
+                          )}
+                          {pill.icon === 'left' && (
+                            <LogOut
+                              className="w-3.5 h-3.5 shrink-0 opacity-85"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{msg.body}</span>
+                        </div>
+                      </div>
+                    </React.Fragment>
+                  );
+                }
                 const prevMsg = index > 0 ? messages[index - 1] : undefined;
                 const nextMsg =
                   index < messages.length - 1 ? messages[index + 1] : undefined;

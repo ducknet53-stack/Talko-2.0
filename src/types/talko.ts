@@ -10,7 +10,25 @@ export type AccountType = 'standard' | 'official';
 
 export type MessageDeliveryStatus = 'sending' | 'sent' | 'failed';
 
-export type MessageType = 'text' | 'image' | 'voice';
+export type MessageType = 'text' | 'image' | 'voice' | 'system';
+
+export type GroupMemberRole = 'member' | 'co_admin';
+
+export type GroupSystemEventKind =
+  | 'member_removed'
+  | 'member_joined'
+  | 'member_left'
+  | 'co_admin_promoted'
+  | 'co_admin_demoted'
+  | 'admin_transferred';
+
+export interface GroupSystemEventPayload {
+  kind: GroupSystemEventKind;
+  actor_id?: string | null;
+  actor_name?: string | null;
+  target_id?: string | null;
+  target_name?: string | null;
+}
 
 export type GiftCode = 'snow_surprise';
 
@@ -94,6 +112,7 @@ export interface ChatMessageItem {
   aiRequestId?: string | null;
   aiModel?: string | null;
   aiMetadata?: Record<string, unknown> | null;
+  systemEvent?: GroupSystemEventPayload | null;
   isAnnouncement?: boolean;
   announcementId?: string | null;
   giftDeliveryId?: string | null;
@@ -125,6 +144,7 @@ export interface MessageRecord {
   ai_request_id?: string | null;
   ai_model?: string | null;
   ai_metadata?: Record<string, unknown> | null;
+  system_event?: GroupSystemEventPayload | null;
   is_announcement?: boolean;
   announcement_id?: string | null;
   gift_delivery_id?: string | null;
@@ -375,6 +395,7 @@ export interface WinterFestivalAdminEvent {
 
 export interface ConversationParticipantReceipt {
   userId: string;
+  groupRole?: GroupMemberRole;
   joinedAt: string | null;
   lastDeliveredAt: string | null;
   lastReadAt: string | null;

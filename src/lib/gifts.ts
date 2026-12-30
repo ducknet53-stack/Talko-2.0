@@ -111,6 +111,9 @@ export function createGiftIdempotencyKey(): string {
 }
 
 export function formatGiftConversationPreview(record: MessageRecord): string {
+  if (record.message_type === 'system') {
+    return (record.body ?? '').trim();
+  }
   if (record.deleted_at) {
     return 'Bu mesaj silindi';
   }

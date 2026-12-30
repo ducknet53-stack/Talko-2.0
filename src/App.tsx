@@ -1211,7 +1211,8 @@ export default function App() {
               currentUserIdRef.current === userId &&
               hydratedRecord.sender_id &&
               hydratedRecord.sender_id !== userId &&
-              !hydratedRecord.deleted_at
+              !hydratedRecord.deleted_at &&
+              hydratedRecord.message_type !== 'system'
             ) {
               notifyMessageReceivedSound({
                 messageId: hydratedRecord.id,
@@ -1538,6 +1539,7 @@ export default function App() {
           const row = payload.new as {
             conversation_id?: string;
             user_id?: string;
+            group_role?: string | null;
             joined_at?: string | null;
             last_delivered_at?: string | null;
             last_read_at?: string | null;
@@ -1549,11 +1551,18 @@ export default function App() {
             if (row.conversation_id === activeConversationIdRef.current) {
               setParticipantReceipts((prev) => {
                 const idx = prev.findIndex((r) => r.userId === row.user_id);
+                const nextGroupRole =
+                  row.group_role === 'co_admin'
+                    ? 'co_admin'
+                    : row.group_role === 'member'
+                      ? 'member'
+                      : undefined;
                 if (idx === -1) {
                   return [
                     ...prev,
                     {
                       userId: row.user_id!,
+                      groupRole: nextGroupRole ?? 'member',
                       joinedAt: row.joined_at ?? null,
                       lastDeliveredAt:
                         row.last_delivered_at ?? row.last_read_at ?? null,
@@ -1565,6 +1574,7 @@ export default function App() {
                 const current = next[idx];
                 next[idx] = {
                   ...current,
+                  groupRole: nextGroupRole ?? current.groupRole ?? 'member',
                   joinedAt: row.joined_at ?? current.joinedAt,
                   lastDeliveredAt:
                     row.last_delivered_at ??
@@ -4383,6 +4393,7 @@ export default function App() {
             : null
         }
         members={groupParticipants}
+        participantReceipts={participantReceipts}
         directoryUsers={directoryUsers}
         onlineUserIds={onlineUserIds}
         viewerIsOfficial={effectiveIsOfficial}

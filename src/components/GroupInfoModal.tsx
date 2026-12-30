@@ -10,6 +10,8 @@ import {
   Pencil,
   Search,
   Shield,
+  ShieldCheck,
+  ShieldOff,
   Trash2,
   UserMinus,
   UserPlus,
@@ -21,11 +23,15 @@ import {
   leaveGroupConversation,
   removeGroupAvatar,
   removeGroupMember,
+  setGroupCoAdmin,
   updateGroupTitle,
   uploadGroupAvatar,
   type GroupDetails,
 } from '../lib/messages';
-import type { UserDirectoryItem } from '../types/talko';
+import type {
+  ConversationParticipantReceipt,
+  UserDirectoryItem,
+} from '../types/talko';
 import { OfficialBadge } from './OfficialBadge';
 import { PresenceDot } from './PresenceDot';
 import { UserAvatar } from './UserAvatar';
@@ -38,6 +44,7 @@ interface GroupInfoModalProps {
   groupAvatarUrl: string | null;
   createdBy: string | null;
   members: UserDirectoryItem[];
+  participantReceipts?: ConversationParticipantReceipt[];
   directoryUsers: UserDirectoryItem[];
   onlineUserIds?: Set<string>;
   viewerIsOfficial?: boolean;
@@ -57,6 +64,7 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
   groupAvatarUrl,
   createdBy,
   members,
+  participantReceipts = [],
   directoryUsers,
   onlineUserIds,
   viewerIsOfficial = false,
@@ -68,7 +76,20 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
   onMembersChanged,
   onLeftGroup,
 }) => {
+  const roleByUserId = useMemo(() => {
+    const map = new Map<string, 'member' | 'co_admin'>();
+    for (const receipt of participantReceipts) {
+      map.set(
+        receipt.userId,
+        receipt.groupRole === 'co_admin' ? 'co_admin' : 'member'
+      );
+    }
+    return map;
+  }, [participantReceipts]);
+
   const isAdmin = Boolean(createdBy && createdBy === currentUserId);
+  const isCoAdmin =
+    !isAdmin && roleByUserId.get(currentUserId) === 'co_admin';
 
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleInput, setTitleInput] = useState(groupTitle);
@@ -82,6 +103,9 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
   );
   const [savingMembers, setSavingMembers] = useState(false);
   const [removingMemberId, setRemovingMemberId] = useState<string | null>(null);
+  const [updatingRoleMemberId, setUpdatingRoleMemberId] = useState<
+    string | null
+  >(null);
 
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [leavingGroup, setLeavingGroup] = useState(false);
@@ -250,16 +274,22 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
     setSuccess('Seçilen üyeler gruba eklendi.');
   };
 
-  const handleRemoveMember = async (memberId: string) => {
-    if (!isAdmin || removingMemberId) return;
+  const handleRemoveMember = async (
+    member: UserDirectoryItem,
+    isMemberAdmin: boolean,
+    isMemberCoAdmin: boolean
+  ) => {
+    const canKick =
+      isAdmin || (isCoAdmin && !isMemberAdmin && !isMemberCoAdmin);
+    if (!canKick || removingMemberId || updatingRoleMemberId) return;
 
     setError(null);
     setSuccess(null);
-    setRemovingMemberId(memberId);
+    setRemovingMemberId(member.id);
 
     const res = await removeGroupMember({
       conversationId,
-      memberId,
+      memberId: member.id,
     });
 
     setRemovingMemberId(null);
@@ -271,6 +301,37 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
 
     await onMembersChanged();
     setSuccess('Üye gruptan çıkarıldı.');
+  };
+
+  const handleToggleCoAdmin = async (
+    member: UserDirectoryItem,
+    makeCoAdmin: boolean
+  ) => {
+    if (!isAdmin || updatingRoleMemberId || removingMemberId) return;
+
+    setError(null);
+    setSuccess(null);
+    setUpdatingRoleMemberId(member.id);
+
+    const res = await setGroupCoAdmin({
+      conversationId,
+      memberId: member.id,
+      makeCoAdmin,
+    });
+
+    setUpdatingRoleMemberId(null);
+
+    if (!res.ok) {
+      setError(res.error || 'Üye rolü güncellenemedi.');
+      return;
+    }
+
+    await onMembersChanged();
+    setSuccess(
+      makeCoAdmin
+        ? `${member.displayName} yardımcı yönetici yapıldı.`
+        : `${member.displayName} yardımcı yöneticilikten alındı.`
+    );
   };
 
   const handleLeaveGroup = async () => {
@@ -620,134 +681,209 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
                   const isMemberAdmin = Boolean(
                     createdBy && member.id === createdBy
                   );
+                  const isMemberCoAdmin =
+                    !isMemberAdmin &&
+                    roleByUserId.get(member.id) === 'co_admin';
                   const isRemoving = removingMemberId === member.id;
+                  const isUpdatingRole = updatingRoleMemberId === member.id;
+                  const canManageRole = isAdmin && !isSelf && !isMemberAdmin;
+                  const canKickMember =
+                    !isSelf &&
+                    (isAdmin ||
+                      (isCoAdmin && !isMemberAdmin && !isMemberCoAdmin));
 
                   return (
                     <div
                       key={member.id}
-                      className={`flex items-center gap-2 p-2 rounded-xl border min-w-0 ${
+                      className={`flex flex-col gap-2 p-2.5 rounded-xl border min-w-0 ${
                         isSelf
                           ? 'bg-blue-50/50 dark:bg-blue-950/20 border-blue-100 dark:border-blue-900/40'
                           : 'border-gray-100 dark:border-gray-800 hover:bg-gray-50/70 dark:hover:bg-gray-800/40'
                       }`}
                     >
-                      {isSelf ? (
-                        <div className="flex items-center gap-3 flex-1 min-w-0">
-                          <div className="relative shrink-0">
-                            <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center overflow-hidden">
-                              <UserAvatar
-                                src={member.avatarUrl}
-                                alt={member.displayName}
-                                userId={member.id}
-                                iconClassName="w-5 h-5"
-                              />
-                            </div>
-                            {!member.isOfficial && (
-                              <PresenceDot
-                                isOnline={Boolean(onlineUserIds?.has(member.id))}
-                                size="xs"
-                                className="absolute -bottom-0.5 -right-0.5"
-                              />
-                            )}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <p className="font-semibold text-sm text-gray-900 dark:text-gray-100 truncate">
-                                {member.displayName} (Sen)
-                              </p>
-                              {member.isOfficial ? (
-                                <OfficialBadge isOfficial size="xs" />
-                              ) : (
-                                <VerifiedBadge
-                                  isVerified={member.isVerified}
-                                  badgeUrl={verifiedBadgeUrl}
+                      <div className="flex items-center gap-2 min-w-0">
+                        {isSelf ? (
+                          <div className="flex items-center gap-3 flex-1 min-w-0">
+                            <div className="relative shrink-0">
+                              <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center overflow-hidden">
+                                <UserAvatar
+                                  src={member.avatarUrl}
+                                  alt={member.displayName}
+                                  userId={member.id}
+                                  iconClassName="w-5 h-5"
+                                />
+                              </div>
+                              {!member.isOfficial && (
+                                <PresenceDot
+                                  isOnline={Boolean(onlineUserIds?.has(member.id))}
                                   size="xs"
+                                  className="absolute -bottom-0.5 -right-0.5"
                                 />
                               )}
-                              {isMemberAdmin && (
-                                <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0066FF] dark:text-blue-300 bg-blue-100/80 dark:bg-blue-900/50 px-1.5 py-0.5 rounded-md shrink-0">
-                                  <Shield className="w-2.5 h-2.5" />
-                                  Yönetici
-                                </span>
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                <p className="font-semibold text-sm text-gray-900 dark:text-gray-100 truncate max-w-full">
+                                  {member.displayName} (Sen)
+                                </p>
+                                {member.isOfficial ? (
+                                  <OfficialBadge isOfficial size="xs" />
+                                ) : (
+                                  <VerifiedBadge
+                                    isVerified={member.isVerified}
+                                    badgeUrl={verifiedBadgeUrl}
+                                    size="xs"
+                                  />
+                                )}
+                                {isMemberAdmin && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0066FF] dark:text-blue-300 bg-blue-100/80 dark:bg-blue-900/50 px-1.5 py-0.5 rounded-md shrink-0 whitespace-nowrap">
+                                    <Shield className="w-2.5 h-2.5" />
+                                    Yönetici
+                                  </span>
+                                )}
+                                {isMemberCoAdmin && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-100/85 dark:bg-emerald-900/45 px-1.5 py-0.5 rounded-md shrink-0 whitespace-nowrap">
+                                    <ShieldCheck className="w-2.5 h-2.5" />
+                                    Yardımcı Yönetici
+                                  </span>
+                                )}
+                              </div>
+                              {member.username && (
+                                <p className="text-xs text-[#0066FF] dark:text-blue-400 truncate">
+                                  @{member.username}
+                                </p>
                               )}
                             </div>
-                            {member.username && (
-                              <p className="text-xs text-[#0066FF] dark:text-blue-400 truncate">
-                                @{member.username}
-                              </p>
-                            )}
                           </div>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => onSelectMember(member)}
-                          className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
-                        >
-                          <div className="relative shrink-0">
-                            <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center overflow-hidden">
-                              <UserAvatar
-                                src={member.avatarUrl}
-                                alt={member.displayName}
-                                userId={member.id}
-                                iconClassName="w-5 h-5"
-                              />
-                            </div>
-                            {!member.isOfficial && (
-                              <PresenceDot
-                                isOnline={Boolean(onlineUserIds?.has(member.id))}
-                                size="xs"
-                                className="absolute -bottom-0.5 -right-0.5"
-                              />
-                            )}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <p className="font-semibold text-sm text-gray-900 dark:text-gray-100 truncate">
-                                {member.displayName}
-                              </p>
-                              {member.isOfficial ? (
-                                <OfficialBadge isOfficial size="xs" />
-                              ) : (
-                                <VerifiedBadge
-                                  isVerified={member.isVerified}
-                                  badgeUrl={verifiedBadgeUrl}
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onSelectMember(member)}
+                            className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
+                          >
+                            <div className="relative shrink-0">
+                              <div className="w-10 h-10 rounded-full bg-blue-100 dark:bg-blue-900/30 text-[#0066FF] dark:text-blue-400 flex items-center justify-center overflow-hidden">
+                                <UserAvatar
+                                  src={member.avatarUrl}
+                                  alt={member.displayName}
+                                  userId={member.id}
+                                  iconClassName="w-5 h-5"
+                                />
+                              </div>
+                              {!member.isOfficial && (
+                                <PresenceDot
+                                  isOnline={Boolean(onlineUserIds?.has(member.id))}
                                   size="xs"
+                                  className="absolute -bottom-0.5 -right-0.5"
                                 />
                               )}
-                              {isMemberAdmin && (
-                                <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0066FF] dark:text-blue-300 bg-blue-100/80 dark:bg-blue-900/50 px-1.5 py-0.5 rounded-md shrink-0">
-                                  <Shield className="w-2.5 h-2.5" />
-                                  Yönetici
-                                </span>
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                                <p className="font-semibold text-sm text-gray-900 dark:text-gray-100 truncate max-w-full">
+                                  {member.displayName}
+                                </p>
+                                {member.isOfficial ? (
+                                  <OfficialBadge isOfficial size="xs" />
+                                ) : (
+                                  <VerifiedBadge
+                                    isVerified={member.isVerified}
+                                    badgeUrl={verifiedBadgeUrl}
+                                    size="xs"
+                                  />
+                                )}
+                                {isMemberAdmin && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0066FF] dark:text-blue-300 bg-blue-100/80 dark:bg-blue-900/50 px-1.5 py-0.5 rounded-md shrink-0 whitespace-nowrap">
+                                    <Shield className="w-2.5 h-2.5" />
+                                    Yönetici
+                                  </span>
+                                )}
+                                {isMemberCoAdmin && (
+                                  <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-100/85 dark:bg-emerald-900/45 px-1.5 py-0.5 rounded-md shrink-0 whitespace-nowrap">
+                                    <ShieldCheck className="w-2.5 h-2.5" />
+                                    Yardımcı Yönetici
+                                  </span>
+                                )}
+                              </div>
+                              {member.username && (
+                                <p className="text-xs text-[#0066FF] dark:text-blue-400 truncate">
+                                  @{member.username}
+                                </p>
                               )}
                             </div>
-                            {member.username && (
-                              <p className="text-xs text-[#0066FF] dark:text-blue-400 truncate">
-                                @{member.username}
-                              </p>
-                            )}
-                          </div>
-                          <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />
-                        </button>
-                      )}
+                            <ChevronRight className="w-4 h-4 text-gray-400 shrink-0" />
+                          </button>
+                        )}
+                      </div>
 
-                      {isAdmin && !isSelf && (
-                        <button
-                          type="button"
-                          disabled={Boolean(removingMemberId)}
-                          onClick={() => void handleRemoveMember(member.id)}
-                          aria-label={`${member.displayName} üyesini gruptan çıkar`}
-                          title="Gruptan çıkar"
-                          className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900/40 bg-red-50/70 hover:bg-red-100 dark:bg-red-950/20 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
-                        >
-                          {isRemoving ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <UserMinus className="w-3.5 h-3.5" />
+                      {(canManageRole || canKickMember) && (
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 pl-13">
+                          {canManageRole && (
+                            <button
+                              type="button"
+                              disabled={
+                                Boolean(removingMemberId) ||
+                                Boolean(updatingRoleMemberId)
+                              }
+                              onClick={() =>
+                                void handleToggleCoAdmin(
+                                  member,
+                                  !isMemberCoAdmin
+                                )
+                              }
+                              aria-label={
+                                isMemberCoAdmin
+                                  ? `${member.displayName} üyesinin yardımcı yöneticiliğini al`
+                                  : `${member.displayName} üyesini yardımcı yönetici yap`
+                              }
+                              className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50 transition-colors ${
+                                isMemberCoAdmin
+                                  ? 'border-amber-200 dark:border-amber-900/50 bg-amber-50/80 hover:bg-amber-100 dark:bg-amber-950/25 dark:hover:bg-amber-950/45 text-amber-800 dark:text-amber-300'
+                                  : 'border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/80 hover:bg-emerald-100 dark:bg-emerald-950/25 dark:hover:bg-emerald-950/45 text-emerald-700 dark:text-emerald-300'
+                              }`}
+                            >
+                              {isUpdatingRole ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : isMemberCoAdmin ? (
+                                <ShieldOff className="w-3.5 h-3.5" />
+                              ) : (
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                              )}
+                              <span>
+                                {isMemberCoAdmin
+                                  ? 'Yardımcılığı Al'
+                                  : 'Yardımcı Yap'}
+                              </span>
+                            </button>
                           )}
-                          <span>Çıkar</span>
-                        </button>
+
+                          {canKickMember && (
+                            <button
+                              type="button"
+                              disabled={
+                                Boolean(removingMemberId) ||
+                                Boolean(updatingRoleMemberId)
+                              }
+                              onClick={() =>
+                                void handleRemoveMember(
+                                  member,
+                                  isMemberAdmin,
+                                  isMemberCoAdmin
+                                )
+                              }
+                              aria-label={`${member.displayName} üyesini gruptan çıkar`}
+                              title="Gruptan çıkar"
+                              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-red-200 dark:border-red-900/40 bg-red-50/70 hover:bg-red-100 dark:bg-red-950/20 dark:hover:bg-red-950/40 text-red-600 dark:text-red-400 text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-50 transition-colors"
+                            >
+                              {isRemoving ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <UserMinus className="w-3.5 h-3.5" />
+                              )}
+                              <span>Çıkar</span>
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   );
@@ -761,7 +897,7 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
                 <div className="rounded-xl border border-red-200 dark:border-red-900/40 bg-red-50/60 dark:bg-red-950/25 p-3 space-y-2.5">
                   <p className="text-xs text-red-700 dark:text-red-300 font-medium">
                     {isAdmin && members.length > 1
-                      ? 'Gruptan ayrılırsanız yöneticilik diğer bir üyeye devredilecektir. Ayrılmak istediğinize emin misiniz?'
+                      ? 'Gruptan ayrılırsanız yöneticilik varsa yardımcı yöneticiye, yoksa diğer bir üyeye devredilecektir. Ayrılmak istediğinize emin misiniz?'
                       : 'Bu gruptan ayrılmak istediğinize emin misiniz?'}
                   </p>
                   <div className="flex items-center justify-end gap-2">

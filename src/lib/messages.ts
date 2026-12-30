@@ -46,6 +46,9 @@ const VOICE_MESSAGE_SELECT_FIELDS =
 const AI_MESSAGE_SELECT_FIELDS =
   `${VOICE_MESSAGE_SELECT_FIELDS}, is_ai_message, ai_request_id, ai_model, ai_metadata`;
 
+const SYSTEM_MESSAGE_SELECT_FIELDS =
+  `${AI_MESSAGE_SELECT_FIELDS}, system_event`;
+
 const SIGNED_URL_TTL_SECONDS = 3600;
 const SIGNED_URL_CACHE_MS = 50 * 60 * 1000;
 
@@ -212,6 +215,7 @@ export function mapMessageRecordToItem(
     aiRequestId: record.ai_request_id ?? null,
     aiModel: record.ai_model ?? null,
     aiMetadata: record.ai_metadata ?? null,
+    systemEvent: record.system_event ?? null,
     giftDelivery: isDeleted ? null : (record.gift_delivery ?? null),
     rewardShare: isDeleted ? null : (record.reward_share ?? null),
     createdAt: record.created_at,
@@ -219,12 +223,16 @@ export function mapMessageRecordToItem(
     deletedAt: record.deleted_at ?? null,
     deletedBy: record.deleted_by ?? null,
     timestamp: formatMessageTime(record.created_at),
-    direction: record.is_ai_message
-      ? 'incoming'
-      : isOutgoing
-        ? 'outgoing'
-        : 'incoming',
-    status: !record.is_ai_message && isOutgoing ? 'sent' : undefined,
+    direction:
+      record.is_ai_message || inferredType === 'system'
+        ? 'incoming'
+        : isOutgoing
+          ? 'outgoing'
+          : 'incoming',
+    status:
+      !record.is_ai_message && inferredType !== 'system' && isOutgoing
+        ? 'sent'
+        : undefined,
   };
 }
 
@@ -269,6 +277,7 @@ export function mergeAndSortMessages(
       aiRequestId: msg.aiRequestId ?? existing.aiRequestId ?? null,
       aiModel: msg.aiModel ?? existing.aiModel ?? null,
       aiMetadata: msg.aiMetadata ?? existing.aiMetadata ?? null,
+      systemEvent: msg.systemEvent ?? existing.systemEvent ?? null,
       editedAt: isDeleted ? null : (msg.editedAt ?? existing.editedAt ?? null),
       deletedAt: msg.deletedAt ?? existing.deletedAt ?? null,
       deletedBy: msg.deletedBy ?? existing.deletedBy ?? null,
@@ -632,7 +641,14 @@ export async function fetchConversationMessages(
     };
 
     let rawRecords: MessageRecord[] = [];
-    let primaryRes = await buildQuery(AI_MESSAGE_SELECT_FIELDS);
+    let primaryRes = await buildQuery(SYSTEM_MESSAGE_SELECT_FIELDS);
+
+    if (
+      primaryRes.error &&
+      isMissingRpcOrColumnError(primaryRes.error, 'system_event')
+    ) {
+      primaryRes = await buildQuery(AI_MESSAGE_SELECT_FIELDS);
+    }
 
     if (
       primaryRes.error &&
@@ -1496,6 +1512,7 @@ export async function fetchConversationParticipants(
 
   type ParticipantQueryRow = {
     user_id: string;
+    group_role?: string | null;
     joined_at?: string | null;
     last_delivered_at?: string | null;
     last_read_at?: string | null;
@@ -1505,12 +1522,24 @@ export async function fetchConversationParticipants(
   try {
     let rows: ParticipantQueryRow[] = [];
 
-    const primaryRes = await supabase
+    let primaryRes = await supabase
       .from('conversation_participants')
       .select(
-        'user_id, joined_at, last_delivered_at, last_read_at, profiles (id, username, display_name, about, avatar_url, role, is_verified, is_official, account_type, last_seen_at, created_at)'
+        'user_id, group_role, joined_at, last_delivered_at, last_read_at, profiles (id, username, display_name, about, avatar_url, role, is_verified, is_official, account_type, last_seen_at, created_at)'
       )
       .eq('conversation_id', conversationId);
+
+    if (
+      primaryRes.error &&
+      isMissingRpcOrColumnError(primaryRes.error, 'group_role')
+    ) {
+      primaryRes = (await supabase
+        .from('conversation_participants')
+        .select(
+          'user_id, joined_at, last_delivered_at, last_read_at, profiles (id, username, display_name, about, avatar_url, role, is_verified, is_official, account_type, last_seen_at, created_at)'
+        )
+        .eq('conversation_id', conversationId)) as typeof primaryRes;
+    }
 
     if (primaryRes.error) {
       if (
@@ -1571,6 +1600,7 @@ export async function fetchConversationParticipants(
       if (row.user_id) {
         receipts.push({
           userId: row.user_id,
+          groupRole: row.group_role === 'co_admin' ? 'co_admin' : 'member',
           joinedAt: row.joined_at ?? null,
           lastDeliveredAt: row.last_delivered_at ?? row.last_read_at ?? null,
           lastReadAt: row.last_read_at ?? null,
@@ -1983,6 +2013,92 @@ export async function addGroupMembers(params: {
   }
 }
 
+export async function setGroupCoAdmin(params: {
+  conversationId: string;
+  memberId: string;
+  makeCoAdmin: boolean;
+}): Promise<{ ok: boolean; groupRole?: 'member' | 'co_admin'; error: string | null }> {
+  if (!supabase) {
+    return {
+      ok: false,
+      error: 'Supabase bağlantısı henüz yapılandırılmadı.',
+    };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('set_group_co_admin', {
+      p_conversation_id: params.conversationId,
+      p_member_id: params.memberId,
+      p_make_co_admin: params.makeCoAdmin,
+    });
+
+    if (!error) {
+      const nextRole =
+        data === 'co_admin' || data === 'member'
+          ? data
+          : params.makeCoAdmin
+            ? 'co_admin'
+            : 'member';
+      return { ok: true, groupRole: nextRole, error: null };
+    }
+
+    if (isMissingRpcOrColumnError(error, 'set_group_co_admin')) {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) {
+        return {
+          ok: false,
+          error: 'Oturum doğrulanamadı. Lütfen yeniden giriş yapın.',
+        };
+      }
+      const res = await fetch(
+        `/api/groups/${encodeURIComponent(params.conversationId)}/co-admin`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            memberId: params.memberId,
+            makeCoAdmin: params.makeCoAdmin,
+          }),
+        }
+      );
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        groupRole?: 'member' | 'co_admin';
+        error?: string;
+      };
+      if (!res.ok || !payload.ok) {
+        return {
+          ok: false,
+          error:
+            payload.error || 'Yardımcı yönetici rolü güncellenemedi.',
+        };
+      }
+      return {
+        ok: true,
+        groupRole:
+          payload.groupRole ?? (params.makeCoAdmin ? 'co_admin' : 'member'),
+        error: null,
+      };
+    }
+
+    logSupabaseError('setGroupCoAdmin', error);
+    return {
+      ok: false,
+      error: mapSchemaOrDbError(error, 'Yardımcı yönetici rolü güncellenemedi.'),
+    };
+  } catch (err) {
+    logSupabaseError('setGroupCoAdmin exception', err);
+    return {
+      ok: false,
+      error: 'Rol güncellenirken bağlantı hatası oluştu.',
+    };
+  }
+}
+
 export async function removeGroupMember(params: {
   conversationId: string;
   memberId: string;
@@ -2001,6 +2117,34 @@ export async function removeGroupMember(params: {
     });
 
     if (error) {
+      if (isMissingRpcOrColumnError(error, 'remove_group_member')) {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData.session?.access_token;
+        if (token) {
+          const res = await fetch(
+            `/api/groups/${encodeURIComponent(params.conversationId)}/remove-member`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ memberId: params.memberId }),
+            }
+          );
+          const payload = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            error?: string;
+          };
+          if (res.ok && payload.ok) {
+            return { ok: true, error: null };
+          }
+          return {
+            ok: false,
+            error: payload.error || 'Üye gruptan çıkarılamadı.',
+          };
+        }
+      }
       logSupabaseError('removeGroupMember', error);
       return {
         ok: false,
