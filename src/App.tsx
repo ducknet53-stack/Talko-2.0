@@ -65,7 +65,6 @@ import {
 } from './lib/presence';
 import {
   fetchDirectoryProfiles,
-  fetchGroupMemberStatuses,
   fetchOwnProfile,
   mapProfileToDirectoryItem,
   touchOwnLastSeen,
@@ -748,26 +747,6 @@ export default function App() {
         setParticipantReceipts(res.receipts);
         if (workspaceModeRef.current === 'group') {
           setGroupParticipants(res.members);
-          void fetchGroupMemberStatuses(conversationId).then((statuses) => {
-            if (
-              activeConversationIdRef.current !== conversationId ||
-              workspaceModeRef.current !== 'group' ||
-              Object.keys(statuses).length === 0
-            ) {
-              return;
-            }
-            setGroupParticipants((prev) =>
-              prev.map((member) => {
-                const st = statuses[member.id];
-                if (!st) return member;
-                return {
-                  ...member,
-                  isBanned: st.isBanned,
-                  isDeleted: st.isDeleted,
-                };
-              })
-            );
-          });
         }
       }
     },
@@ -4524,6 +4503,9 @@ export default function App() {
           );
           setSelectedUser((prev) =>
             prev && prev.id === unavailableUserId ? null : prev
+          );
+          setConversations((prev) =>
+            prev.filter((c) => c.isGroup || c.otherUserId !== unavailableUserId)
           );
           const uid = currentUserIdRef.current;
           if (uid) {

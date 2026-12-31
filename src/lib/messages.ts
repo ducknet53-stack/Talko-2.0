@@ -15,7 +15,11 @@ import {
   mapStorageError,
   validateImageFile,
 } from './media';
-import { logSupabaseError, mapProfileToDirectoryItem } from './profiles';
+import {
+  fetchGroupMemberStatuses,
+  logSupabaseError,
+  mapProfileToDirectoryItem,
+} from './profiles';
 import { supabase } from './supabase';
 import { putCachedVoiceBlob, removeCachedVoiceBlob } from './voiceCache';
 import {
@@ -522,43 +526,57 @@ export async function fetchMyConversations(): Promise<{
     }
 
     const rows = (data as ConversationRpcRow[] | null) ?? [];
-    const chats: ChatSummary[] = rows.map((row) => {
-      const otherIsBanned = !row.is_group && Boolean(row.other_is_banned);
-      const otherIsOfficial =
-        !row.is_group &&
-        !otherIsBanned &&
-        (Boolean(row.other_is_official) || row.other_account_type === 'official');
-      const displayName = row.is_group
-        ? row.title?.trim() || 'Grup Sohbeti'
-        : row.other_display_name?.trim() ||
-          row.other_username?.trim() ||
-          (otherIsBanned ? 'Banlı Kullanıcı' : 'Kullanıcı');
+    const chats: ChatSummary[] = rows
+      .filter((row) => {
+        if (row.is_group) return true;
+        const otherIsBanned = Boolean(row.other_is_banned);
+        if (otherIsBanned) return true;
+        if (!row.other_user_id) return false;
+        const hasIdentity = Boolean(
+          row.other_display_name?.trim() || row.other_username?.trim()
+        );
+        return hasIdentity;
+      })
+      .map((row) => {
+        const otherIsBanned = !row.is_group && Boolean(row.other_is_banned);
+        const otherIsOfficial =
+          !row.is_group &&
+          !otherIsBanned &&
+          (Boolean(row.other_is_official) ||
+            row.other_account_type === 'official');
+        const displayName = row.is_group
+          ? row.title?.trim() || 'Grup Sohbeti'
+          : row.other_display_name?.trim() ||
+            row.other_username?.trim() ||
+            'Banlı Kullanıcı';
 
-      return {
-        id: row.conversation_id,
-        isGroup: row.is_group,
-        displayName,
-        username: row.is_group ? undefined : (row.other_username ?? undefined),
-        otherUserId: row.is_group ? null : row.other_user_id,
-        otherAbout: row.is_group ? null : row.other_about,
-        otherLastSeenAt:
-          row.is_group || otherIsBanned
-            ? null
-            : (row.other_last_seen_at ?? null),
-        otherIsVerified:
-          row.is_group || otherIsBanned
-            ? false
-            : Boolean(row.other_is_verified),
-        otherIsBanned,
-        otherIsOfficial,
-        otherAccountType: otherIsOfficial ? 'official' : 'standard',
-        avatarUrl: row.is_group ? row.avatar_url : row.other_avatar_url,
-        lastMessagePreview: row.last_message_text,
-        lastMessageAt: formatChatListTime(row.last_message_at),
-        lastMessageAtIso: row.last_message_at,
-        unreadCount: Math.max(0, Number(row.unread_count ?? 0)),
-      };
-    });
+        return {
+          id: row.conversation_id,
+          isGroup: row.is_group,
+          displayName,
+          username: row.is_group
+            ? undefined
+            : (row.other_username ?? undefined),
+          otherUserId: row.is_group ? null : row.other_user_id,
+          otherAbout: row.is_group ? null : row.other_about,
+          otherLastSeenAt:
+            row.is_group || otherIsBanned
+              ? null
+              : (row.other_last_seen_at ?? null),
+          otherIsVerified:
+            row.is_group || otherIsBanned
+              ? false
+              : Boolean(row.other_is_verified),
+          otherIsBanned,
+          otherIsOfficial,
+          otherAccountType: otherIsOfficial ? 'official' : 'standard',
+          avatarUrl: row.is_group ? row.avatar_url : row.other_avatar_url,
+          lastMessagePreview: row.last_message_text,
+          lastMessageAt: formatChatListTime(row.last_message_at),
+          lastMessageAtIso: row.last_message_at,
+          unreadCount: Math.max(0, Number(row.unread_count ?? 0)),
+        };
+      });
 
     return { chats: sortChatsByLatest(chats), error: null };
   } catch (err) {
@@ -1513,6 +1531,26 @@ export async function fetchConversationParticipants(
     };
   }
 
+  type ParticipantRpcRow = {
+    user_id: string;
+    group_role?: string | null;
+    joined_at?: string | null;
+    last_delivered_at?: string | null;
+    last_read_at?: string | null;
+    username?: string | null;
+    display_name?: string | null;
+    about?: string | null;
+    avatar_url?: string | null;
+    role?: string | null;
+    is_verified?: boolean | null;
+    is_official?: boolean | null;
+    account_type?: string | null;
+    last_seen_at?: string | null;
+    created_at?: string | null;
+    is_banned?: boolean | null;
+    is_deleted?: boolean | null;
+  };
+
   type ParticipantQueryRow = {
     user_id: string;
     group_role?: string | null;
@@ -1523,82 +1561,187 @@ export async function fetchConversationParticipants(
   };
 
   try {
-    let rows: ParticipantQueryRow[] = [];
+    // 1. Tek SQL sorgusu (RPC): katılımcılar + grup rolü + ban/silinme durumu
+    const rpcRes = await supabase.rpc('list_conversation_participants', {
+      p_conversation_id: conversationId,
+    });
 
-    let primaryRes = await supabase
-      .from('conversation_participants')
-      .select(
-        'user_id, group_role, joined_at, last_delivered_at, last_read_at, profiles (id, username, display_name, about, avatar_url, role, is_verified, is_official, account_type, last_seen_at, created_at)'
-      )
-      .eq('conversation_id', conversationId);
+    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+      const rpcRows = rpcRes.data as ParticipantRpcRow[];
+      const members: UserDirectoryItem[] = [];
+      const receipts: ConversationParticipantReceipt[] = [];
 
-    if (
-      primaryRes.error &&
-      isMissingRpcOrColumnError(primaryRes.error, 'group_role')
-    ) {
-      primaryRes = (await supabase
-        .from('conversation_participants')
-        .select(
-          'user_id, joined_at, last_delivered_at, last_read_at, profiles (id, username, display_name, about, avatar_url, role, is_verified, is_official, account_type, last_seen_at, created_at)'
-        )
-        .eq('conversation_id', conversationId)) as typeof primaryRes;
+      for (const row of rpcRows) {
+        if (!row?.user_id) continue;
+        receipts.push({
+          userId: row.user_id,
+          groupRole: row.group_role === 'co_admin' ? 'co_admin' : 'member',
+          joinedAt: row.joined_at ?? null,
+          lastDeliveredAt: row.last_delivered_at ?? row.last_read_at ?? null,
+          lastReadAt: row.last_read_at ?? null,
+        });
+        if (!row.is_deleted || row.display_name || row.username) {
+          const isOfficial =
+            Boolean(row.is_official) || row.account_type === 'official';
+          members.push({
+            id: row.user_id,
+            displayName: row.display_name ?? '',
+            username: row.username ?? '',
+            avatarUrl: row.avatar_url ?? null,
+            about: row.about ?? '',
+            role:
+              row.role === 'admin' || row.role === 'moderator'
+                ? row.role
+                : 'user',
+            isVerified: Boolean(row.is_verified),
+            isOfficial,
+            accountType: isOfficial ? 'official' : 'standard',
+            createdAt: row.created_at ?? null,
+            lastSeenAt: row.last_seen_at ?? null,
+            isBanned: Boolean(row.is_banned),
+            isDeleted: Boolean(row.is_deleted),
+          });
+        }
+      }
+
+      members.sort((a, b) =>
+        a.displayName.localeCompare(b.displayName, 'tr-TR')
+      );
+
+      return { members, receipts, error: null };
     }
 
-    if (primaryRes.error) {
+    if (rpcRes.error && !isMissingRpcOrColumnError(rpcRes.error, 'list_conversation_participants')) {
+      logSupabaseError('list_conversation_participants', rpcRes.error);
+    }
+
+    // 2. Tek sunucu isteği (fallback): RPC henüz canlıya alınmadıysa üye + ban durumu birlikte gelir
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData?.session?.access_token ?? null;
+      if (token) {
+        const apiRes = await fetch(
+          `/api/conversations/${encodeURIComponent(conversationId)}/participants`,
+          {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          }
+        );
+        if (apiRes.ok) {
+          const payload = (await apiRes.json()) as {
+            members?: UserDirectoryItem[];
+            receipts?: ConversationParticipantReceipt[];
+          };
+          if (Array.isArray(payload.members) && Array.isArray(payload.receipts)) {
+            return {
+              members: payload.members,
+              receipts: payload.receipts,
+              error: null,
+            };
+          }
+        }
+      }
+    } catch {
+      // Sunucu yolu erişilemezse aşağıdaki doğrudan sorguya düş
+    }
+
+    // 3. Doğrudan tablo sorgusu + ban durumu paralel beklenip TEK seferde döndürülür (flash olmaz)
+    const runDirectQuery = async () => {
+      let primaryRes = await supabase!
+        .from('conversation_participants')
+        .select(
+          'user_id, group_role, joined_at, last_delivered_at, last_read_at, profiles (id, username, display_name, about, avatar_url, role, is_verified, is_official, account_type, last_seen_at, created_at)'
+        )
+        .eq('conversation_id', conversationId);
+
       if (
-        isMissingRpcOrColumnError(primaryRes.error, 'last_delivered_at') ||
-        isMissingRpcOrColumnError(primaryRes.error, 'is_verified') ||
-        isMissingRpcOrColumnError(primaryRes.error, 'is_official') ||
-        isMissingRpcOrColumnError(primaryRes.error, 'account_type') ||
-        isMissingRpcOrColumnError(primaryRes.error, 'role')
+        primaryRes.error &&
+        isMissingRpcOrColumnError(primaryRes.error, 'group_role')
       ) {
-        const fallbackRes = await supabase
+        primaryRes = (await supabase!
           .from('conversation_participants')
           .select(
-            'user_id, joined_at, last_read_at, profiles (id, username, display_name, about, avatar_url, last_seen_at, created_at)'
+            'user_id, joined_at, last_delivered_at, last_read_at, profiles (id, username, display_name, about, avatar_url, role, is_verified, is_official, account_type, last_seen_at, created_at)'
           )
-          .eq('conversation_id', conversationId);
+          .eq('conversation_id', conversationId)) as typeof primaryRes;
+      }
 
-        if (fallbackRes.error) {
-          logSupabaseError(
-            'fetchConversationParticipants fallback',
-            fallbackRes.error
-          );
+      if (primaryRes.error) {
+        if (
+          isMissingRpcOrColumnError(primaryRes.error, 'last_delivered_at') ||
+          isMissingRpcOrColumnError(primaryRes.error, 'is_verified') ||
+          isMissingRpcOrColumnError(primaryRes.error, 'is_official') ||
+          isMissingRpcOrColumnError(primaryRes.error, 'account_type') ||
+          isMissingRpcOrColumnError(primaryRes.error, 'role')
+        ) {
+          const fallbackRes = await supabase!
+            .from('conversation_participants')
+            .select(
+              'user_id, joined_at, last_read_at, profiles (id, username, display_name, about, avatar_url, last_seen_at, created_at)'
+            )
+            .eq('conversation_id', conversationId);
+
+          if (fallbackRes.error) {
+            return { rows: null, error: fallbackRes.error, usedFallback: true };
+          }
+
           return {
-            members: [],
-            receipts: [],
-            error: mapSchemaOrDbError(
-              fallbackRes.error,
-              'Katılımcılar yüklenemedi.'
-            ),
+            rows:
+              (fallbackRes.data as unknown as ParticipantQueryRow[] | null) ?? [],
+            error: null,
+            usedFallback: true,
           };
         }
 
-        rows = (fallbackRes.data as unknown as ParticipantQueryRow[] | null) ?? [];
-      } else {
-        logSupabaseError('fetchConversationParticipants', primaryRes.error);
-        return {
-          members: [],
-          receipts: [],
-          error: mapSchemaOrDbError(
-            primaryRes.error,
-            'Katılımcılar yüklenemedi.'
-          ),
-        };
+        return { rows: null, error: primaryRes.error, usedFallback: false };
       }
-    } else {
-      rows = (primaryRes.data as unknown as ParticipantQueryRow[] | null) ?? [];
+
+      return {
+        rows: (primaryRes.data as unknown as ParticipantQueryRow[] | null) ?? [],
+        error: null,
+        usedFallback: false,
+      };
+    };
+
+    const [queryRes, statuses] = await Promise.all([
+      runDirectQuery(),
+      fetchGroupMemberStatuses(conversationId),
+    ]);
+
+    if (queryRes.error || !queryRes.rows) {
+      logSupabaseError(
+        queryRes.usedFallback
+          ? 'fetchConversationParticipants fallback'
+          : 'fetchConversationParticipants',
+        queryRes.error
+      );
+      return {
+        members: [],
+        receipts: [],
+        error: mapSchemaOrDbError(
+          queryRes.error ?? {},
+          'Katılımcılar yüklenemedi.'
+        ),
+      };
     }
 
     const members: UserDirectoryItem[] = [];
     const receipts: ConversationParticipantReceipt[] = [];
 
-    for (const row of rows) {
+    for (const row of queryRes.rows) {
       const prof = Array.isArray(row.profiles)
         ? row.profiles[0]
         : row.profiles;
+      const st = statuses[row.user_id];
       if (prof?.id) {
-        members.push(mapProfileToDirectoryItem(prof));
+        const mapped = mapProfileToDirectoryItem(prof);
+        if (st) {
+          mapped.isBanned = st.isBanned;
+          mapped.isDeleted = st.isDeleted;
+        }
+        members.push(mapped);
       }
       if (row.user_id) {
         receipts.push({
