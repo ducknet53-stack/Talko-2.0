@@ -54,12 +54,20 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
   onProfileRefreshedRef.current = onProfileRefreshed;
   onProfileUnavailableRef.current = onProfileUnavailable;
 
+  const lastUserIdRef = useRef<string | null>(user?.id ?? null);
+
   useEffect(() => {
+    const nextUserId = user?.id ?? null;
+    const isDifferentUser = lastUserIdRef.current !== nextUserId;
+    lastUserIdRef.current = nextUserId;
+
     setLiveUser(user);
     setFetchError(null);
     setIsBanned(Boolean(user?.isBanned));
     setIsDeleted(Boolean(user?.isDeleted));
-    setShowcaseItems([]);
+    if (isDifferentUser || user?.isBanned || user?.isDeleted) {
+      setShowcaseItems([]);
+    }
   }, [user]);
 
   useEffect(() => {

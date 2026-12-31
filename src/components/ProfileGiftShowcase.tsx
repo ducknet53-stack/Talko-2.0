@@ -11,7 +11,7 @@ interface ProfileGiftShowcaseProps {
 
 export const ProfileGiftShowcase: React.FC<ProfileGiftShowcaseProps> = ({
   items,
-  title = 'Hediye Vitrini',
+  title = 'Profil Vitrini',
 }) => {
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 

@@ -1,6 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { AlertCircle, ArrowLeft, MessageSquarePlus } from 'lucide-react';
-import type { UserDirectoryItem } from '../types/talko';
+import { fetchUserPublicGiftShowcase } from '../lib/gifts';
+import type {
+  PublicGiftShowcaseItem,
+  UserDirectoryItem,
+} from '../types/talko';
+import { ProfileGiftShowcase } from './ProfileGiftShowcase';
 import { TalkoProfileShowcase } from './TalkoProfileShowcase';
 
 interface UserProfileViewProps {
@@ -20,6 +25,31 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   const isBanned = Boolean(user?.isBanned);
   const isDeleted = Boolean(user?.isDeleted);
   const chatDisabled = isBanned || isDeleted;
+  const targetUserId = user?.id ?? null;
+
+  const [showcaseItems, setShowcaseItems] = useState<PublicGiftShowcaseItem[]>(
+    []
+  );
+
+  useEffect(() => {
+    if (!targetUserId || chatDisabled) {
+      setShowcaseItems([]);
+      return;
+    }
+
+    let active = true;
+    setShowcaseItems([]);
+
+    void fetchUserPublicGiftShowcase(targetUserId).then((items) => {
+      if (active) {
+        setShowcaseItems(items);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [targetUserId, chatDisabled]);
 
   return (
     <section
@@ -50,6 +80,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
               username={username}
               about={about}
               avatarUrl={user?.avatarUrl}
+              userId={user?.id}
               isOfficial={Boolean(
                 user?.isOfficial || user?.accountType === 'official'
               )}
@@ -75,6 +106,13 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                       : 'Bu kullanıcı banlandığı için özel sohbet başlatılamaz ve mesaj gönderilemez.'}
                   </span>
                 </div>
+              )}
+
+              {!chatDisabled && showcaseItems.length > 0 && (
+                <ProfileGiftShowcase
+                  items={showcaseItems}
+                  title="Profil Vitrini"
+                />
               )}
 
               <div className="pt-5">

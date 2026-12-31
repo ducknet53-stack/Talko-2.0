@@ -750,11 +750,11 @@ export async function fetchUserPublicGiftShowcase(
 
     if (error) {
       if (
-        error.code === '42883' ||
-        error.code === 'PGRST202' ||
-        error.code === '42P01'
+        error.code !== '42883' &&
+        error.code !== 'PGRST202' &&
+        error.code !== '42P01'
       ) {
-        return [];
+        logSupabaseError('get_user_public_gift_showcase', error);
       }
       return [];
     }
