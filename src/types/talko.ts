@@ -30,14 +30,18 @@ export interface GroupSystemEventPayload {
   target_name?: string | null;
 }
 
-export type GiftCode = 'snow_surprise';
+export type GiftCode = 'snow_surprise' | 'new_year_surprise';
 
 export type GiftRewardCode =
   | 'ice_crystal'
   | 'mini_snowman'
-  | 'legendary_ice_crown';
+  | 'legendary_ice_crown'
+  | 'fireworks'
+  | 'new_year_tree'
+  | 'golden_star'
+  | 'crown_2027';
 
-export type GiftRewardRarity = 'Ender' | 'Nadir' | 'Efsanevi';
+export type GiftRewardRarity = 'Yaygın' | 'Ender' | 'Nadir' | 'Efsanevi';
 
 export interface OfficialGiftDeliveryState {
   id: string;
@@ -50,10 +54,18 @@ export interface OfficialGiftDeliveryState {
   deliveryStatus: 'sent' | 'failed';
   isOpened: boolean;
   openedAt: string | null;
+  unlockAt?: string | null;
   rewardCode: GiftRewardCode | null;
   rewardName: string | null;
   rewardRarity: GiftRewardRarity | null;
   createdAt: string;
+}
+
+export interface PublicGiftShowcaseItem {
+  rewardCode: GiftRewardCode;
+  rewardName: string;
+  rewardRarity: GiftRewardRarity;
+  quantity: number;
 }
 
 export interface UserRewardShareState {
@@ -77,6 +89,7 @@ export interface UserRewardInventoryItem {
 
 export interface GiftOpenResult {
   giftDeliveryId: string;
+  giftCode?: GiftCode;
   alreadyOpened: boolean;
   isOpened: boolean;
   openedAt: string;

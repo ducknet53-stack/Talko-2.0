@@ -29,6 +29,7 @@ import {
   getRewardCatalogEntry,
   sendInventoryRewardToFriend,
 } from '../lib/gifts';
+import { ProfileGiftShowcase } from './ProfileGiftShowcase';
 import { ALLOWED_IMAGE_ACCEPT, MAX_IMAGE_SIZE_LABEL } from '../lib/media';
 import {
   removeOwnAvatar,
@@ -784,6 +785,15 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
               </div>
             )}
 
+            {inventory.length > 0 && (
+              <div className="pb-4">
+                <ProfileGiftShowcase
+                  items={inventory}
+                  title="Profil Vitrini · Hediyeler"
+                />
+              </div>
+            )}
+
             {/* Envanter / Kazanılan Ödüller */}
             <div className="space-y-3 pt-4 pb-4 border-t border-gray-100 dark:border-gray-800">
               <div className="flex items-center justify-between gap-2">
@@ -951,8 +961,9 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                     Envanterin şu an boş
                   </p>
                   <p className="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">
-                    Talko’dan gelen ❄️ Kar Sürprizi hediyelerini veya Kar
-                    Festivali ödüllerini kazanarak burada kullanabilirsin.
+                    Talko’dan gelen ❄️ Kar Sürprizi ve Yılbaşı Sürprizi 2027
+                    hediyelerini veya Kar Festivali ödüllerini kazanarak burada
+                    görüntüleyebilir ve arkadaşlarına gönderebilirsin.
                   </p>
                 </div>
               ) : inventory.length > 0 ? (

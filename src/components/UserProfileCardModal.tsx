@@ -5,9 +5,14 @@ import {
   MessageSquarePlus,
   X,
 } from 'lucide-react';
+import { fetchUserPublicGiftShowcase } from '../lib/gifts';
 import { formatLastSeenStatus } from '../lib/presence';
 import { fetchProfileById } from '../lib/profiles';
-import type { UserDirectoryItem } from '../types/talko';
+import type {
+  PublicGiftShowcaseItem,
+  UserDirectoryItem,
+} from '../types/talko';
+import { ProfileGiftShowcase } from './ProfileGiftShowcase';
 import {
   formatTalkoJoinedDate,
   TalkoProfileShowcase,
@@ -39,6 +44,9 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [isBanned, setIsBanned] = useState(Boolean(user?.isBanned));
   const [isDeleted, setIsDeleted] = useState(Boolean(user?.isDeleted));
+  const [showcaseItems, setShowcaseItems] = useState<PublicGiftShowcaseItem[]>(
+    []
+  );
   const [nowTick, setNowTick] = useState(() => new Date());
   const onProfileRefreshedRef = useRef(onProfileRefreshed);
   const onProfileUnavailableRef = useRef(onProfileUnavailable);
@@ -51,6 +59,7 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
     setFetchError(null);
     setIsBanned(Boolean(user?.isBanned));
     setIsDeleted(Boolean(user?.isDeleted));
+    setShowcaseItems([]);
   }, [user]);
 
   useEffect(() => {
@@ -77,7 +86,12 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
 
     void (async () => {
       try {
-        const res = await fetchProfileById(targetUserId);
+        const [res, showcase] = await Promise.all([
+          fetchProfileById(targetUserId),
+          user.isBanned || user.isDeleted
+            ? Promise.resolve<PublicGiftShowcaseItem[]>([])
+            : fetchUserPublicGiftShowcase(targetUserId),
+        ]);
         if (!active) return;
 
         if (res.user) {
@@ -91,6 +105,7 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
           setLiveUser(enriched);
           setIsBanned(bannedNow);
           setIsDeleted(deletedNow);
+          setShowcaseItems(bannedNow || deletedNow ? [] : showcase);
           onProfileRefreshedRef.current?.(enriched);
           if (deletedNow) {
             onProfileUnavailableRef.current?.(targetUserId);
@@ -103,6 +118,7 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
           const bannedNow = Boolean(res.isBanned);
           setIsDeleted(deletedNow);
           setIsBanned(bannedNow);
+          setShowcaseItems([]);
           if (deletedNow) {
             onProfileUnavailableRef.current?.(targetUserId);
           }
@@ -110,6 +126,7 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
       } catch {
         if (!active) return;
         setFetchError('Profil bilgileri yüklenirken bağlantı hatası oluştu.');
+        setShowcaseItems([]);
       } finally {
         if (active) {
           setLoading(false);
@@ -239,6 +256,10 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{warningMessage}</span>
               </div>
+            )}
+
+            {!unavailable && showcaseItems.length > 0 && (
+              <ProfileGiftShowcase items={showcaseItems} />
             )}
 
             <div className="pt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">

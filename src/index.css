@@ -529,6 +529,42 @@
   will-change: transform, opacity;
 }
 
+/* New Year 2027 confetti burst & champagne gold sheen (compositor-only) */
+@keyframes talko-ny-confetti-burst {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.8);
+    opacity: 1;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(var(--ny-dx, 0px), var(--ny-dy, -90px), 0)
+      rotate(var(--ny-rot, 320deg)) scale(0.95);
+    opacity: 0;
+  }
+}
+
+@keyframes talko-ny-gold-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+.talko-ny-confetti-piece {
+  animation: talko-ny-confetti-burst 1.65s cubic-bezier(0.16, 0.84, 0.44, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.talko-ny-gold-halo {
+  animation: talko-ny-gold-pulse 3.2s ease-in-out infinite;
+  will-change: opacity;
+}
+
 /* Respect reduced motion across all transitions */
 @media (prefers-reduced-motion: reduce) {
   *,

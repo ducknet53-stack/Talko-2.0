@@ -30,7 +30,8 @@ import {
 import {
   createGiftIdempotencyKey,
   GIFT_REWARDS_ORDER,
-  sendSnowSurpriseGiftBroadcast,
+  NEW_YEAR_REWARDS_ORDER,
+  sendOfficialGiftBroadcast,
 } from '../lib/gifts';
 import { ALLOWED_IMAGE_ACCEPT, MAX_IMAGE_SIZE_LABEL } from '../lib/media';
 import type {
@@ -38,6 +39,7 @@ import type {
   AnnouncementProgress,
   AnnouncementRecipientOption,
   AnnouncementSendResult,
+  GiftCode,
   GiftSendResult,
   ProfileRecord,
 } from '../types/talko';
@@ -121,6 +123,8 @@ export const OfficialAnnouncementPanel: React.FC<
     createAnnouncementIdempotencyKey()
   );
 
+  const [giftCampaignCode, setGiftCampaignCode] =
+    useState<GiftCode>('snow_surprise');
   const [giftCustomMessage, setGiftCustomMessage] = useState('');
   const [giftSending, setGiftSending] = useState(false);
   const [giftProgress, setGiftProgress] = useState<AnnouncementProgress | null>(
@@ -129,8 +133,16 @@ export const OfficialAnnouncementPanel: React.FC<
   const [giftError, setGiftError] = useState<string | null>(null);
   const [giftResult, setGiftResult] = useState<GiftSendResult | null>(null);
   const [giftIdempotencyKey, setGiftIdempotencyKey] = useState<string>(() =>
-    createGiftIdempotencyKey()
+    createGiftIdempotencyKey('gift')
   );
+
+  const isNewYearGift = giftCampaignCode === 'new_year_surprise';
+  const activeGiftTitle = isNewYearGift
+    ? 'Yılbaşı Sürprizi 2027'
+    : '❄️ Kar Sürprizi';
+  const activeGiftRewards = isNewYearGift
+    ? NEW_YEAR_REWARDS_ORDER
+    : GIFT_REWARDS_ORDER;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const localObjectUrlRef = useRef<string | null>(null);
@@ -334,7 +346,8 @@ export const OfficialAnnouncementPanel: React.FC<
         totalRecipients: confirmedRecipientCount ?? targetRecipientCount,
       });
 
-      const res = await sendSnowSurpriseGiftBroadcast({
+      const res = await sendOfficialGiftBroadcast({
+        giftCode: giftCampaignCode,
         idempotencyKey: activeGiftKey,
         audienceMode,
         selectedRecipientIds,
@@ -354,7 +367,11 @@ export const OfficialAnnouncementPanel: React.FC<
       }
 
       if (res.result && res.result.status === 'completed') {
-        setGiftIdempotencyKey(createGiftIdempotencyKey());
+        setGiftIdempotencyKey(
+          createGiftIdempotencyKey(
+            giftCampaignCode === 'new_year_surprise' ? 'nygift' : 'gift'
+          )
+        );
       }
 
       if (onAnnouncementSent) {
@@ -430,6 +447,20 @@ export const OfficialAnnouncementPanel: React.FC<
     setIdempotencyKey(createAnnouncementIdempotencyKey());
   };
 
+  const handleSelectGiftCampaign = (nextCode: GiftCode) => {
+    if (isAnySending || nextCode === giftCampaignCode) return;
+    setGiftCampaignCode(nextCode);
+    setGiftError(null);
+    setGiftResult(null);
+    setGiftProgress(null);
+    setConfirmedRecipientCount(null);
+    setGiftIdempotencyKey(
+      createGiftIdempotencyKey(
+        nextCode === 'new_year_surprise' ? 'nygift' : 'gift'
+      )
+    );
+  };
+
   const handleResetGiftComposer = () => {
     if (isAnySending) return;
     setGiftCustomMessage('');
@@ -437,7 +468,11 @@ export const OfficialAnnouncementPanel: React.FC<
     setGiftResult(null);
     setGiftProgress(null);
     setConfirmedRecipientCount(null);
-    setGiftIdempotencyKey(createGiftIdempotencyKey());
+    setGiftIdempotencyKey(
+      createGiftIdempotencyKey(
+        giftCampaignCode === 'new_year_surprise' ? 'nygift' : 'gift'
+      )
+    );
   };
 
   if (!isAllowed) {
@@ -791,33 +826,99 @@ export const OfficialAnnouncementPanel: React.FC<
 
             {panelMode === 'gift' ? (
               <section className="rounded-2xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-4 sm:p-5 space-y-4 shadow-xs">
+                {/* Campaign Selector: Kar Sürprizi / Yılbaşı Sürprizi */}
+                <div
+                  role="tablist"
+                  aria-label="Hediye kampanyası türü"
+                  className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-gray-800/80 border border-gray-200/80 dark:border-gray-700/80"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={!isNewYearGift}
+                    disabled={isAnySending}
+                    onClick={() => handleSelectGiftCampaign('snow_surprise')}
+                    className={`min-h-[44px] px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer disabled:opacity-60 ${
+                      !isNewYearGift
+                        ? 'bg-white dark:bg-gray-900 text-[#0066FF] dark:text-sky-300 shadow-xs'
+                        : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
+                    }`}
+                  >
+                    ❄️ Kar Sürprizi
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isNewYearGift}
+                    disabled={isAnySending}
+                    onClick={() => handleSelectGiftCampaign('new_year_surprise')}
+                    className={`min-h-[44px] px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer disabled:opacity-60 ${
+                      isNewYearGift
+                        ? 'bg-[#0B1224] text-[#F5D77F] shadow-xs border border-[#D4AF37]/40'
+                        : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
+                    }`}
+                  >
+                    Yılbaşı Sürprizi 2027
+                  </button>
+                </div>
+
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 via-indigo-500 to-fuchsia-500 text-white flex items-center justify-center shadow-xs shrink-0">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shadow-xs shrink-0 ${
+                        isNewYearGift
+                          ? 'bg-gradient-to-br from-[#0B1224] via-[#1B2A4A] to-[#D4AF37] text-[#F5D77F]'
+                          : 'bg-gradient-to-br from-sky-500 via-indigo-500 to-fuchsia-500 text-white'
+                      }`}
+                    >
                       <Gift className="w-4 h-4" />
                     </div>
                     <div>
                       <h2 className="font-display text-sm sm:text-base font-bold text-gray-900 dark:text-white">
-                        ❄️ Kar Sürprizi
+                        {activeGiftTitle}
                       </h2>
                       <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                        Her alıcıya 1 adet açılmamış Kar Sürprizi hediye kutusu gönderilir.
+                        {isNewYearGift
+                          ? 'Kilit açılış: 1 Ocak 2027 · 00:00 (İstanbul)'
+                          : 'Her alıcıya 1 adet açılmamış Kar Sürprizi hediye kutusu gönderilir.'}
                       </p>
                     </div>
                   </div>
-                  <span className="text-xs font-semibold text-[#0066FF] dark:text-sky-400 tabular-nums">
+                  <span
+                    className={`text-xs font-semibold tabular-nums ${
+                      isNewYearGift
+                        ? 'text-[#B8860B] dark:text-[#F5D77F]'
+                        : 'text-[#0066FF] dark:text-sky-400'
+                    }`}
+                  >
                     {targetRecipientCount} gerçek alıcı
                   </span>
                 </div>
 
                 {/* Reward Odds Overview */}
-                <div className="rounded-xl border border-sky-200/80 dark:border-sky-900/50 bg-sky-50/70 dark:bg-sky-950/25 p-3 space-y-2">
+                <div
+                  className={`rounded-xl border p-3 space-y-2 ${
+                    isNewYearGift
+                      ? 'border-[#D4AF37]/40 bg-[#0B1224]/[0.03] dark:bg-[#0B1224]/60'
+                      : 'border-sky-200/80 dark:border-sky-900/50 bg-sky-50/70 dark:bg-sky-950/25'
+                  }`}
+                >
                   <p className="text-[11px] font-bold text-gray-800 dark:text-gray-200 inline-flex items-center gap-1.5">
-                    <Sparkles className="w-3.5 h-3.5 text-[#0066FF] dark:text-sky-400" />
+                    <Sparkles
+                      className={`w-3.5 h-3.5 ${
+                        isNewYearGift
+                          ? 'text-[#B8860B] dark:text-[#F5D77F]'
+                          : 'text-[#0066FF] dark:text-sky-400'
+                      }`}
+                    />
                     Sunucu Tarafı Çekiliş Ödülleri
                   </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {GIFT_REWARDS_ORDER.map((reward) => (
+                  <div
+                    className={`grid grid-cols-1 gap-2 ${
+                      isNewYearGift ? 'sm:grid-cols-2' : 'sm:grid-cols-3'
+                    }`}
+                  >
+                    {activeGiftRewards.map((reward) => (
                       <div
                         key={reward.code}
                         className="rounded-xl bg-white dark:bg-gray-900 border border-gray-200/80 dark:border-gray-800 p-2.5 flex items-center gap-2.5"
@@ -833,7 +934,7 @@ export const OfficialAnnouncementPanel: React.FC<
                             {reward.emoji} {reward.name}
                           </p>
                           <p className="text-[11px] text-gray-500 dark:text-gray-400 tabular-nums">
-                            {reward.rarity} • {reward.dropRateLabel}
+                            {reward.rarity} · {reward.dropRateLabel}
                           </p>
                         </div>
                       </div>
@@ -865,7 +966,11 @@ export const OfficialAnnouncementPanel: React.FC<
                       setGiftResult(null);
                       setGiftError(null);
                     }}
-                    placeholder="Örn: Kış sürprizimiz senin için! Hediyeni açmayı unutma."
+                    placeholder={
+                      isNewYearGift
+                        ? 'Örn: Mutlu yıllar! 2027 hediyen 1 Ocak 00:00’da açılacak.'
+                        : 'Örn: Kış sürprizimiz senin için! Hediyeni açmayı unutma.'
+                    }
                     className="w-full px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-sm text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:bg-white dark:focus:bg-gray-900 focus:ring-2 focus:ring-[#0066FF] focus:border-transparent outline-none transition-all resize-y"
                   />
                 </div>
@@ -876,7 +981,7 @@ export const OfficialAnnouncementPanel: React.FC<
                     <div className="flex items-center justify-between text-xs font-semibold text-[#0066FF] dark:text-blue-300">
                       <span className="inline-flex items-center gap-1.5">
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        Kar Sürprizi gönderiliyor...
+                        {activeGiftTitle} gönderiliyor...
                       </span>
                       <span className="tabular-nums">
                         {progressDone} / {progressTotal} (%{progressPercent})
@@ -914,10 +1019,10 @@ export const OfficialAnnouncementPanel: React.FC<
                       <span className="inline-flex items-center gap-1.5">
                         <CheckCircle2 className="w-4 h-4 shrink-0" />
                         {giftResult.alreadyCompleted
-                          ? 'Bu Kar Sürprizi kampanyası daha önce gönderilmiş (çift gönderim engellendi).'
+                          ? `Bu ${activeGiftTitle} kampanyası daha önce gönderilmiş (çift gönderim engellendi).`
                           : giftResult.failedCount === 0
-                            ? 'Kar Sürprizi tüm uygun kullanıcılara başarıyla gönderildi.'
-                            : 'Kar Sürprizi gönderimi kısmen tamamlandı.'}
+                            ? `${activeGiftTitle} tüm uygun kullanıcılara başarıyla gönderildi.`
+                            : `${activeGiftTitle} gönderimi kısmen tamamlandı.`}
                       </span>
                       <span className="tabular-nums">
                         {giftResult.sentCount} / {giftResult.totalRecipients}
@@ -961,14 +1066,22 @@ export const OfficialAnnouncementPanel: React.FC<
                     type="button"
                     disabled={!canSubmitGift}
                     onClick={() => void handleRequestConfirm('gift')}
-                    className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] text-white text-sm font-semibold inline-flex items-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    className={`min-h-[44px] px-5 py-2.5 rounded-xl text-sm font-semibold inline-flex items-center gap-2 shadow-sm transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                      isNewYearGift
+                        ? 'bg-[#0B1224] hover:bg-[#14213D] text-[#F5D77F] border border-[#D4AF37]/50'
+                        : 'bg-[#0066FF] hover:bg-[#0052CC] text-white'
+                    }`}
                   >
                     {giftSending ? (
                       <Loader2 className="w-4 h-4 animate-spin" />
                     ) : (
                       <Gift className="w-4 h-4" />
                     )}
-                    <span>Kar Sürprizi Gönder</span>
+                    <span>
+                      {isNewYearGift
+                        ? 'Yılbaşı Sürprizi Gönder'
+                        : 'Kar Sürprizi Gönder'}
+                    </span>
                   </button>
                 </div>
               </section>
@@ -1233,6 +1346,7 @@ export const OfficialAnnouncementPanel: React.FC<
                     <div className="max-w-[95%] self-start rounded-2xl rounded-bl-sm bg-white dark:bg-gray-800 border border-gray-200/80 dark:border-gray-700 text-gray-900 dark:text-gray-100 shadow-xs px-3.5 py-3">
                       <SnowSurpriseGiftCard
                         previewMode
+                        previewGiftCode={giftCampaignCode}
                         previewCustomMessage={trimmedGiftCustomMessage}
                       />
                       <div className="mt-1.5 flex items-center justify-end text-[10px] text-gray-400 dark:text-gray-400 tabular-nums select-none">
@@ -1312,7 +1426,7 @@ export const OfficialAnnouncementPanel: React.FC<
                   className="font-display text-base font-bold text-gray-900 dark:text-white"
                 >
                   {confirmKind === 'gift'
-                    ? 'Kar Sürprizi Gönderimini Onayla'
+                    ? `${activeGiftTitle} Gönderimini Onayla`
                     : 'Duyuru Gönderimini Onayla'}
                 </h2>
                 <p className="text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
@@ -1325,9 +1439,9 @@ export const OfficialAnnouncementPanel: React.FC<
                     <>
                       Her biri 1 adet açılmamış{' '}
                       <strong className="font-bold text-gray-900 dark:text-white">
-                        ❄️ Kar Sürprizi
+                        {activeGiftTitle}
                       </strong>{' '}
-                      hediyesi{' '}
+                      kutusu{' '}
                       <strong className="font-bold text-gray-900 dark:text-white">
                         {confirmedRecipientCount ?? targetRecipientCount}{' '}
                         kullanıcıya
@@ -1360,14 +1474,19 @@ export const OfficialAnnouncementPanel: React.FC<
                   {audienceMode === 'all' ? 'Herkes' : 'Belirli Kullanıcılar'}
                 </strong>
               </p>
-              <p>• @talko hesabı ve banlı hesaplar otomatik hariç tutulur.</p>
+              <p>• @talko hesabı, silinmiş ve banlı hesaplar otomatik hariç tutulur.</p>
               {confirmKind === 'gift' ? (
-                <p>
-                  • Özel not:{' '}
-                  {trimmedGiftCustomMessage
-                    ? 'Dahil edildi'
-                    : 'Yok (standart Kar Sürprizi mesajı)'}
-                </p>
+                <>
+                  {isNewYearGift && (
+                    <p>• Kilit açılış: 1 Ocak 2027 · 00:00 (Europe/Istanbul)</p>
+                  )}
+                  <p>
+                    • Özel not:{' '}
+                    {trimmedGiftCustomMessage
+                      ? 'Dahil edildi'
+                      : `Yok (standart ${activeGiftTitle} mesajı)`}
+                  </p>
+                </>
               ) : (
                 uploadedMedia && <p>• Ek: 1 adet görsel dahil</p>
               )}

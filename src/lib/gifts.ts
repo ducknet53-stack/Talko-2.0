@@ -2,16 +2,23 @@ import snowGiftBoxImg from '../assets/images/snow_surprise_gift_box_179683604547
 import iceCrystalImg from '../assets/images/reward_ice_crystal_1796836045617.jpg';
 import miniSnowmanImg from '../assets/images/reward_mini_snowman_1796836046030.jpg';
 import legendaryIceCrownImg from '../assets/images/reward_legendary_ice_crown_1796836046617.jpg';
+import newYearGiftBoxImg from '../assets/images/new_year_gift_box_1798730648540.jpg';
+import fireworksImg from '../assets/images/reward_fireworks_1798730649037.jpg';
+import newYearTreeImg from '../assets/images/reward_new_year_tree_1798730648577.jpg';
+import goldenStarImg from '../assets/images/reward_golden_star_1798730649620.jpg';
+import crown2027Img from '../assets/images/reward_crown_2027_1798730649649.jpg';
 import type {
   AnnouncementAudienceMode,
   AnnouncementFailureItem,
   AnnouncementProgress,
+  GiftCode,
   GiftOpenResult,
   GiftRewardCode,
   GiftRewardRarity,
   GiftSendResult,
   MessageRecord,
   OfficialGiftDeliveryState,
+  PublicGiftShowcaseItem,
   SendRewardToFriendResult,
   UserRewardInventoryItem,
   UserRewardShareState,
@@ -21,8 +28,15 @@ import { supabase } from './supabase';
 import { formatVoiceConversationPreview } from './voiceMedia';
 
 const GIFT_CHUNK_SIZE = 50;
+const SERVER_CLOCK_CACHE_TTL_MS = 60_000;
 
 export const SNOW_SURPRISE_BOX_IMAGE_URL = snowGiftBoxImg;
+export const NEW_YEAR_SURPRISE_BOX_IMAGE_URL = newYearGiftBoxImg;
+
+/**
+ * 2027-01-01 00:00:00 Europe/Istanbul (UTC+3) = 2026-12-31T21:00:00Z
+ */
+export const NEW_YEAR_UNLOCK_AT_ISO = '2026-12-31T21:00:00Z';
 
 export interface GiftRewardCatalogEntry {
   code: GiftRewardCode;
@@ -34,6 +48,8 @@ export interface GiftRewardCatalogEntry {
   animationClass: string;
   frameGradientClass: string;
   rarityPillClass: string;
+  rarityTextClass: string;
+  collection: GiftCode;
 }
 
 export const GIFT_REWARDS_CATALOG: Record<
@@ -52,6 +68,8 @@ export const GIFT_REWARDS_CATALOG: Record<
       'from-cyan-500/20 via-sky-400/15 to-blue-500/20 border-cyan-300/60 dark:border-cyan-500/40',
     rarityPillClass:
       'bg-cyan-500/15 text-cyan-700 dark:bg-cyan-500/20 dark:text-cyan-200 border border-cyan-400/40',
+    rarityTextClass: 'text-sky-700 dark:text-sky-300',
+    collection: 'snow_surprise',
   },
   mini_snowman: {
     code: 'mini_snowman',
@@ -65,6 +83,8 @@ export const GIFT_REWARDS_CATALOG: Record<
       'from-indigo-500/20 via-purple-400/15 to-sky-500/20 border-indigo-300/60 dark:border-indigo-500/40',
     rarityPillClass:
       'bg-indigo-500/15 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-200 border border-indigo-400/40',
+    rarityTextClass: 'text-indigo-700 dark:text-indigo-300',
+    collection: 'snow_surprise',
   },
   legendary_ice_crown: {
     code: 'legendary_ice_crown',
@@ -78,6 +98,68 @@ export const GIFT_REWARDS_CATALOG: Record<
       'from-amber-400/25 via-fuchsia-400/15 to-cyan-400/25 border-amber-300/75 dark:border-amber-400/50',
     rarityPillClass:
       'bg-amber-500/15 text-amber-800 dark:bg-amber-400/20 dark:text-amber-200 border border-amber-400/50',
+    rarityTextClass: 'text-amber-700 dark:text-amber-300',
+    collection: 'snow_surprise',
+  },
+  fireworks: {
+    code: 'fireworks',
+    name: 'Havai Fişek',
+    emoji: '🎆',
+    rarity: 'Yaygın',
+    dropRateLabel: '%50',
+    imageUrl: fireworksImg,
+    animationClass: 'talko-reward-crystal',
+    frameGradientClass:
+      'from-[#0B1224] via-[#14213D] to-[#1D2D50] border-[#D4AF37]/45 dark:border-[#D4AF37]/50',
+    rarityPillClass:
+      'bg-slate-900/75 text-slate-100 border border-[#D4AF37]/35',
+    rarityTextClass: 'text-slate-600 dark:text-slate-300',
+    collection: 'new_year_surprise',
+  },
+  new_year_tree: {
+    code: 'new_year_tree',
+    name: 'Yılbaşı Ağacı',
+    emoji: '🎄',
+    rarity: 'Ender',
+    dropRateLabel: '%30',
+    imageUrl: newYearTreeImg,
+    animationClass: 'talko-reward-snowman',
+    frameGradientClass:
+      'from-[#0B1224] via-[#12263A] to-[#1B3A4B] border-[#D4AF37]/55 dark:border-[#D4AF37]/60',
+    rarityPillClass:
+      'bg-emerald-950/80 text-emerald-200 border border-emerald-400/45',
+    rarityTextClass: 'text-emerald-700 dark:text-emerald-300',
+    collection: 'new_year_surprise',
+  },
+  golden_star: {
+    code: 'golden_star',
+    name: 'Altın Yıldız',
+    emoji: '⭐',
+    rarity: 'Nadir',
+    dropRateLabel: '%15',
+    imageUrl: goldenStarImg,
+    animationClass: 'talko-reward-crown',
+    frameGradientClass:
+      'from-[#0B1224] via-[#1B2A4A] to-[#2B2542] border-[#E5C158]/65 dark:border-[#F5D77F]/60',
+    rarityPillClass:
+      'bg-[#1B2A4A] text-[#F5D77F] border border-[#E5C158]/55',
+    rarityTextClass: 'text-amber-700 dark:text-[#F5D77F]',
+    collection: 'new_year_surprise',
+  },
+  crown_2027: {
+    code: 'crown_2027',
+    name: '2027 Tacı',
+    emoji: '👑',
+    rarity: 'Efsanevi',
+    dropRateLabel: '%5',
+    imageUrl: crown2027Img,
+    animationClass: 'talko-reward-crown',
+    frameGradientClass:
+      'from-[#0B1224] via-[#261E14] to-[#14213D] border-[#F5D77F]/80 dark:border-[#F5D77F]/75',
+    rarityPillClass:
+      'bg-gradient-to-r from-[#3D2E10] to-[#14213D] text-[#FFE8A3] border border-[#F5D77F]/70',
+    rarityTextClass: 'text-[#B8860B] dark:text-[#FFE8A3]',
+    collection: 'new_year_surprise',
   },
 };
 
@@ -87,11 +169,43 @@ export const GIFT_REWARDS_ORDER: GiftRewardCatalogEntry[] = [
   GIFT_REWARDS_CATALOG.legendary_ice_crown,
 ];
 
+export const NEW_YEAR_REWARDS_ORDER: GiftRewardCatalogEntry[] = [
+  GIFT_REWARDS_CATALOG.fireworks,
+  GIFT_REWARDS_CATALOG.new_year_tree,
+  GIFT_REWARDS_CATALOG.golden_star,
+  GIFT_REWARDS_CATALOG.crown_2027,
+];
+
+export const ALL_REWARDS_ORDER: GiftRewardCatalogEntry[] = [
+  GIFT_REWARDS_CATALOG.crown_2027,
+  GIFT_REWARDS_CATALOG.legendary_ice_crown,
+  GIFT_REWARDS_CATALOG.golden_star,
+  GIFT_REWARDS_CATALOG.mini_snowman,
+  GIFT_REWARDS_CATALOG.new_year_tree,
+  GIFT_REWARDS_CATALOG.ice_crystal,
+  GIFT_REWARDS_CATALOG.fireworks,
+];
+
 export function isValidGiftRewardCode(value: unknown): value is GiftRewardCode {
   return (
     value === 'ice_crystal' ||
     value === 'mini_snowman' ||
-    value === 'legendary_ice_crown'
+    value === 'legendary_ice_crown' ||
+    value === 'fireworks' ||
+    value === 'new_year_tree' ||
+    value === 'golden_star' ||
+    value === 'crown_2027'
+  );
+}
+
+export function isNewYearRewardCode(
+  code: string | null | undefined
+): boolean {
+  return (
+    code === 'fireworks' ||
+    code === 'new_year_tree' ||
+    code === 'golden_star' ||
+    code === 'crown_2027'
   );
 }
 
@@ -102,12 +216,90 @@ export function getRewardCatalogEntry(
   return GIFT_REWARDS_CATALOG[code];
 }
 
-export function createGiftIdempotencyKey(): string {
+export function createGiftIdempotencyKey(
+  prefix: 'gift' | 'nygift' = 'gift'
+): string {
   const randomPart =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
-  return `gift-${randomPart}`;
+  return `${prefix}-${randomPart}`;
+}
+
+export interface CountdownParts {
+  days: string;
+  hours: string;
+  minutes: string;
+  seconds: string;
+  isUnlocked: boolean;
+}
+
+export function formatCountdownParts(remainingMs: number): CountdownParts {
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) {
+    return {
+      days: '00',
+      hours: '00',
+      minutes: '00',
+      seconds: '00',
+      isUnlocked: true,
+    };
+  }
+  const totalSeconds = Math.ceil(remainingMs / 1000);
+  const days = Math.floor(totalSeconds / 86_400);
+  const hours = Math.floor((totalSeconds % 86_400) / 3_600);
+  const minutes = Math.floor((totalSeconds % 3_600) / 60);
+  const seconds = totalSeconds % 60;
+  return {
+    days: String(days).padStart(2, '0'),
+    hours: String(hours).padStart(2, '0'),
+    minutes: String(minutes).padStart(2, '0'),
+    seconds: String(seconds).padStart(2, '0'),
+    isUnlocked: false,
+  };
+}
+
+let cachedServerOffsetMs: { value: number; fetchedAt: number } | null = null;
+let inflightOffsetPromise: Promise<number> | null = null;
+
+export async function fetchServerClockOffsetMs(
+  force = false
+): Promise<number> {
+  if (!supabase) return 0;
+
+  if (
+    !force &&
+    cachedServerOffsetMs &&
+    Date.now() - cachedServerOffsetMs.fetchedAt < SERVER_CLOCK_CACHE_TTL_MS
+  ) {
+    return cachedServerOffsetMs.value;
+  }
+
+  if (inflightOffsetPromise) return inflightOffsetPromise;
+
+  inflightOffsetPromise = (async () => {
+    try {
+      const before = Date.now();
+      const { data, error } = await supabase.rpc('get_server_time');
+      const after = Date.now();
+      if (error || typeof data !== 'string') {
+        return cachedServerOffsetMs?.value ?? 0;
+      }
+      const serverMs = Date.parse(data);
+      if (!Number.isFinite(serverMs)) {
+        return cachedServerOffsetMs?.value ?? 0;
+      }
+      const midpoint = Math.round((before + after) / 2);
+      const offset = serverMs - midpoint;
+      cachedServerOffsetMs = { value: offset, fetchedAt: after };
+      return offset;
+    } catch {
+      return cachedServerOffsetMs?.value ?? 0;
+    } finally {
+      inflightOffsetPromise = null;
+    }
+  })();
+
+  return inflightOffsetPromise;
 }
 
 export function formatGiftConversationPreview(record: MessageRecord): string {
@@ -118,6 +310,9 @@ export function formatGiftConversationPreview(record: MessageRecord): string {
     return 'Bu mesaj silindi';
   }
   if (record.gift_delivery_id) {
+    if (record.gift_delivery?.giftCode === 'new_year_surprise') {
+      return 'Yılbaşı Sürprizi';
+    }
     return '❄️ Kar Sürprizi 🎁';
   }
   if (record.reward_share_id) {
@@ -137,9 +332,21 @@ export function formatGiftConversationPreview(record: MessageRecord): string {
   return record.body ?? '';
 }
 
+function isMissingFunctionError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  const lower = (error?.message ?? '').toLowerCase();
+  return (
+    error?.code === '42883' ||
+    error?.code === 'PGRST202' ||
+    lower.includes('could not find the function')
+  );
+}
+
 function mapGiftRpcError(
   error: { code?: string; message?: string } | null | undefined,
-  fallback: string
+  fallback: string,
+  giftCode: GiftCode = 'snow_surprise'
 ): string {
   const raw = (error?.message ?? '').trim();
   const lower = raw.toLowerCase();
@@ -150,6 +357,9 @@ function mapGiftRpcError(
     lower.includes('does not exist') ||
     lower.includes('could not find the function')
   ) {
+    if (giftCode === 'new_year_surprise') {
+      return 'Yılbaşı Sürprizi veritabanı güncellemesi henüz yüklenmemiş. Lütfen supabase/migrations/20261231_new_year_surprise_gift_system.sql betiğini Supabase SQL Editor’da çalıştırın.';
+    }
     return 'Kar Sürprizi veritabanı tabloları/fonksiyonları henüz yüklenmemiş. Lütfen supabase/migrations/20261209_snow_surprise_gift_system.sql betiğini Supabase SQL Editor’da çalıştırın.';
   }
   if (
@@ -162,11 +372,13 @@ function mapGiftRpcError(
   return raw || fallback;
 }
 
-export async function sendSnowSurpriseGiftBroadcast(params: {
+export async function sendOfficialGiftBroadcast(params: {
+  giftCode: GiftCode;
   idempotencyKey: string;
   audienceMode: AnnouncementAudienceMode;
   selectedRecipientIds?: string[];
   customMessage: string;
+  unlockAt?: string | null;
   onProgress?: (progress: AnnouncementProgress) => void;
 }): Promise<{ result: GiftSendResult | null; error: string | null }> {
   if (!supabase) {
@@ -176,6 +388,11 @@ export async function sendSnowSurpriseGiftBroadcast(params: {
     };
   }
 
+  const label =
+    params.giftCode === 'new_year_surprise'
+      ? 'Yılbaşı Sürprizi'
+      : 'Kar Sürprizi';
+
   const trimmedCustomMessage = params.customMessage.trim();
   if (trimmedCustomMessage.length > 1000) {
     return {
@@ -184,27 +401,65 @@ export async function sendSnowSurpriseGiftBroadcast(params: {
     };
   }
 
+  const effectiveUnlockAt =
+    params.giftCode === 'new_year_surprise'
+      ? (params.unlockAt ?? NEW_YEAR_UNLOCK_AT_ISO)
+      : (params.unlockAt ?? null);
+
   try {
-    const { data: prepData, error: prepError } = await supabase.rpc(
-      'official_prepare_snow_surprise_gift',
-      {
-        p_idempotency_key: params.idempotencyKey,
-        p_audience_mode: params.audienceMode,
-        p_selected_recipient_ids:
-          params.audienceMode === 'selected'
-            ? (params.selectedRecipientIds ?? [])
-            : null,
-        p_custom_message: trimmedCustomMessage,
-      }
-    );
+    let usedLegacyRpc = false;
+    let prepData: unknown = null;
+    let prepError: { code?: string; message?: string } | null = null;
+
+    const unifiedPrep = await supabase.rpc('official_prepare_gift_campaign', {
+      p_idempotency_key: params.idempotencyKey,
+      p_gift_code: params.giftCode,
+      p_audience_mode: params.audienceMode,
+      p_selected_recipient_ids:
+        params.audienceMode === 'selected'
+          ? (params.selectedRecipientIds ?? [])
+          : null,
+      p_custom_message: trimmedCustomMessage,
+      p_unlock_at: effectiveUnlockAt,
+    });
+    prepData = unifiedPrep.data;
+    prepError = unifiedPrep.error;
+
+    if (
+      prepError &&
+      params.giftCode === 'snow_surprise' &&
+      isMissingFunctionError(prepError)
+    ) {
+      usedLegacyRpc = true;
+      const legacyPrep = await supabase.rpc(
+        'official_prepare_snow_surprise_gift',
+        {
+          p_idempotency_key: params.idempotencyKey,
+          p_audience_mode: params.audienceMode,
+          p_selected_recipient_ids:
+            params.audienceMode === 'selected'
+              ? (params.selectedRecipientIds ?? [])
+              : null,
+          p_custom_message: trimmedCustomMessage,
+        }
+      );
+      prepData = legacyPrep.data;
+      prepError = legacyPrep.error;
+    }
 
     if (prepError) {
-      logSupabaseError('official_prepare_snow_surprise_gift', prepError);
+      logSupabaseError(
+        usedLegacyRpc
+          ? 'official_prepare_snow_surprise_gift'
+          : 'official_prepare_gift_campaign',
+        prepError
+      );
       return {
         result: null,
         error: mapGiftRpcError(
           prepError,
-          'Kar Sürprizi gönderimi başlatılamadı.'
+          `${label} gönderimi başlatılamadı.`,
+          params.giftCode
         ),
       };
     }
@@ -250,6 +505,10 @@ export async function sendSnowSurpriseGiftBroadcast(params: {
       };
     }
 
+    const chunkRpcName = usedLegacyRpc
+      ? 'official_send_snow_surprise_chunk'
+      : 'official_send_gift_chunk';
+
     for (
       let offset = 0;
       offset < recipientIds.length;
@@ -257,7 +516,7 @@ export async function sendSnowSurpriseGiftBroadcast(params: {
     ) {
       const chunk = recipientIds.slice(offset, offset + GIFT_CHUNK_SIZE);
       const { data: chunkData, error: chunkError } = await supabase.rpc(
-        'official_send_snow_surprise_chunk',
+        chunkRpcName,
         {
           p_campaign_id: prep.campaign_id,
           p_recipient_ids: chunk,
@@ -265,7 +524,7 @@ export async function sendSnowSurpriseGiftBroadcast(params: {
       );
 
       if (chunkError) {
-        logSupabaseError('official_send_snow_surprise_chunk', chunkError);
+        logSupabaseError(chunkRpcName, chunkError);
         return {
           result: {
             campaignId: prep.campaign_id,
@@ -278,7 +537,8 @@ export async function sendSnowSurpriseGiftBroadcast(params: {
           },
           error: mapGiftRpcError(
             chunkError,
-            'Hediye gönderimi sırasında hata oluştu.'
+            'Hediye gönderimi sırasında hata oluştu.',
+            params.giftCode
           ),
         };
       }
@@ -330,12 +590,25 @@ export async function sendSnowSurpriseGiftBroadcast(params: {
       error: null,
     };
   } catch (err) {
-    logSupabaseError('sendSnowSurpriseGiftBroadcast exception', err);
+    logSupabaseError('sendOfficialGiftBroadcast exception', err);
     return {
       result: null,
-      error: 'Kar Sürprizi gönderilirken bağlantı hatası oluştu.',
+      error: `${label} gönderilirken bağlantı hatası oluştu.`,
     };
   }
+}
+
+export async function sendSnowSurpriseGiftBroadcast(params: {
+  idempotencyKey: string;
+  audienceMode: AnnouncementAudienceMode;
+  selectedRecipientIds?: string[];
+  customMessage: string;
+  onProgress?: (progress: AnnouncementProgress) => void;
+}): Promise<{ result: GiftSendResult | null; error: string | null }> {
+  return sendOfficialGiftBroadcast({
+    ...params,
+    giftCode: 'snow_surprise',
+  });
 }
 
 export async function openOfficialGift(
@@ -363,6 +636,7 @@ export async function openOfficialGift(
 
     const row = data as {
       gift_delivery_id?: string;
+      gift_code?: GiftCode;
       already_opened?: boolean;
       is_opened?: boolean;
       opened_at?: string;
@@ -382,6 +656,7 @@ export async function openOfficialGift(
     return {
       result: {
         giftDeliveryId: row.gift_delivery_id,
+        giftCode: row.gift_code,
         alreadyOpened: Boolean(row.already_opened),
         isOpened: Boolean(row.is_opened),
         openedAt: row.opened_at ?? new Date().toISOString(),
@@ -457,6 +732,52 @@ export async function fetchMyRewardInventory(): Promise<{
       items: [],
       error: 'Envanter yüklenirken bağlantı hatası oluştu.',
     };
+  }
+}
+
+export async function fetchUserPublicGiftShowcase(
+  userId: string
+): Promise<PublicGiftShowcaseItem[]> {
+  if (!supabase || !userId) return [];
+
+  try {
+    const { data, error } = await supabase.rpc(
+      'get_user_public_gift_showcase',
+      {
+        p_user_id: userId,
+      }
+    );
+
+    if (error) {
+      if (
+        error.code === '42883' ||
+        error.code === 'PGRST202' ||
+        error.code === '42P01'
+      ) {
+        return [];
+      }
+      return [];
+    }
+
+    const rows = (Array.isArray(data) ? data : []) as Array<{
+      reward_code: string;
+      reward_name: string;
+      reward_rarity: GiftRewardRarity;
+      quantity: number;
+    }>;
+
+    return rows
+      .filter(
+        (r) => isValidGiftRewardCode(r.reward_code) && Number(r.quantity) > 0
+      )
+      .map((r) => ({
+        rewardCode: r.reward_code as GiftRewardCode,
+        rewardName: r.reward_name,
+        rewardRarity: r.reward_rarity,
+        quantity: Number(r.quantity),
+      }));
+  } catch {
+    return [];
   }
 }
 
@@ -540,11 +861,12 @@ interface GiftDeliveryDbRow {
   sender_id: string;
   recipient_id: string;
   conversation_id: string | null;
-  gift_code: 'snow_surprise';
+  gift_code: GiftCode;
   custom_message: string | null;
   delivery_status: 'sent' | 'failed';
   is_opened: boolean;
   opened_at: string | null;
+  unlock_at?: string | null;
   reward_code: GiftRewardCode | null;
   reward_name: string | null;
   reward_rarity: GiftRewardRarity | null;
@@ -571,11 +893,15 @@ export function mapGiftDeliveryRow(
     senderId: row.sender_id,
     recipientId: row.recipient_id,
     conversationId: row.conversation_id ?? null,
-    giftCode: row.gift_code ?? 'snow_surprise',
+    giftCode:
+      row.gift_code === 'new_year_surprise'
+        ? 'new_year_surprise'
+        : 'snow_surprise',
     customMessage: row.custom_message ?? '',
     deliveryStatus: row.delivery_status ?? 'sent',
     isOpened: Boolean(row.is_opened),
     openedAt: row.opened_at ?? null,
+    unlockAt: row.unlock_at ?? null,
     rewardCode: isValidGiftRewardCode(row.reward_code) ? row.reward_code : null,
     rewardName: row.reward_name ?? null,
     rewardRarity: row.reward_rarity ?? null,
@@ -597,6 +923,11 @@ export function mapRewardShareRow(
     createdAt: row.created_at,
   };
 }
+
+const GIFT_SELECT_WITH_UNLOCK =
+  'id, campaign_id, sender_id, recipient_id, conversation_id, gift_code, custom_message, delivery_status, is_opened, opened_at, unlock_at, reward_code, reward_name, reward_rarity, created_at';
+const GIFT_SELECT_LEGACY =
+  'id, campaign_id, sender_id, recipient_id, conversation_id, gift_code, custom_message, delivery_status, is_opened, opened_at, reward_code, reward_name, reward_rarity, created_at';
 
 export async function hydrateGiftAndRewardRecords(
   records: MessageRecord[]
@@ -629,23 +960,41 @@ export async function hydrateGiftAndRewardRecords(
   try {
     await Promise.all([
       giftIds.length > 0
-        ? supabase
-            .from('official_gift_deliveries')
-            .select(
-              'id, campaign_id, sender_id, recipient_id, conversation_id, gift_code, custom_message, delivery_status, is_opened, opened_at, reward_code, reward_name, reward_rarity, created_at'
-            )
-            .in('id', giftIds)
-            .then(({ data, error }) => {
-              if (error) {
-                if (error.code !== '42P01') {
-                  logSupabaseError('hydrateGiftDeliveries', error);
-                }
-                return;
+        ? (async () => {
+            const client = supabase;
+            if (!client) return;
+            const primaryRes = await client
+              .from('official_gift_deliveries')
+              .select(GIFT_SELECT_WITH_UNLOCK)
+              .in('id', giftIds);
+
+            let rows = (primaryRes.data as unknown as GiftDeliveryDbRow[] | null) ?? null;
+            let error = primaryRes.error;
+
+            if (
+              error &&
+              (error.code === '42703' ||
+                error.code === 'PGRST204' ||
+                (error.message ?? '').toLowerCase().includes('unlock_at'))
+            ) {
+              const retry = await client
+                .from('official_gift_deliveries')
+                .select(GIFT_SELECT_LEGACY)
+                .in('id', giftIds);
+              rows = (retry.data as unknown as GiftDeliveryDbRow[] | null) ?? null;
+              error = retry.error;
+            }
+
+            if (error) {
+              if (error.code !== '42P01') {
+                logSupabaseError('hydrateGiftDeliveries', error);
               }
-              for (const row of (data as GiftDeliveryDbRow[] | null) ?? []) {
-                deliveriesById.set(row.id, mapGiftDeliveryRow(row));
-              }
-            })
+              return;
+            }
+            for (const row of rows ?? []) {
+              deliveriesById.set(row.id, mapGiftDeliveryRow(row));
+            }
+          })()
         : Promise.resolve(),
       shareIds.length > 0
         ? supabase
