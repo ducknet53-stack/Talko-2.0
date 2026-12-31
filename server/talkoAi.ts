@@ -12,6 +12,9 @@ import {
 const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
 const DEFAULT_GROQ_MODEL = 'qwen/qwen3.8-27b';
 
+const NVIDIA_BASE_URL = 'https://integrate.api.nvidia.com/v1';
+const DEFAULT_NVIDIA_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
+
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 const DEFAULT_OPENROUTER_MODEL = 'nvidia/nemotron-3.5-super-vl:free';
 
@@ -31,6 +34,20 @@ function getGroqModel(): string {
   return cleaned || DEFAULT_GROQ_MODEL;
 }
 
+function getNvidiaApiKey(): string {
+  return (process.env.NVIDIA_API_KEY || '').trim();
+}
+
+function getNvidiaBaseUrl(): string {
+  const raw = (process.env.NVIDIA_BASE_URL || '').trim().replace(/\/+$/, '');
+  return raw || NVIDIA_BASE_URL;
+}
+
+function getNvidiaModel(): string {
+  const cleaned = sanitizeModelSlug(process.env.NVIDIA_MODEL || '');
+  return cleaned || DEFAULT_NVIDIA_MODEL;
+}
+
 function getOpenRouterApiKey(): string {
   return (process.env.OPENROUTER_API_KEY || '').trim();
 }
@@ -41,11 +58,13 @@ function getOpenRouterModel(): string {
 }
 
 function getActivePrimaryModel(): string {
-  return getGroqApiKey() ? getGroqModel() : getOpenRouterModel();
+  if (getGroqApiKey()) return getGroqModel();
+  if (getNvidiaApiKey()) return getNvidiaModel();
+  return getOpenRouterModel();
 }
 
 function isAnyAiProviderConfigured(): boolean {
-  return Boolean(getGroqApiKey() || getOpenRouterApiKey());
+  return Boolean(getGroqApiKey() || getNvidiaApiKey() || getOpenRouterApiKey());
 }
 
 function getOpenRouterFallbackModels(primary: string): string[] {
@@ -193,16 +212,23 @@ interface ChatCompletionMessage {
   content: string | ChatContentPart[];
 }
 
+async function isVisionSupported(): Promise<boolean> {
+  if (getGroqApiKey() || getNvidiaApiKey()) return true;
+  return checkOpenRouterModelSupportsVision(getOpenRouterModel());
+}
+
+type AiProvider = 'groq' | 'nvidia' | 'openrouter';
+
 class OpenRouterApiError extends Error {
   status: number;
   rawBody: string;
-  provider: 'groq' | 'openrouter';
+  provider: AiProvider;
 
   constructor(
     status: number,
     rawBody: string,
     message: string,
-    provider: 'groq' | 'openrouter' = 'openrouter'
+    provider: AiProvider = 'openrouter'
   ) {
     super(message);
     this.name = 'OpenRouterApiError';
@@ -214,7 +240,7 @@ class OpenRouterApiError extends Error {
 
 async function* parseOpenAiCompatibleSse(params: {
   response: globalThis.Response;
-  provider: 'groq' | 'openrouter';
+  provider: AiProvider;
   model: string;
 }): AsyncGenerator<string, void, void> {
   if (!params.response.body) {
@@ -272,7 +298,12 @@ async function* parseOpenAiCompatibleSse(params: {
             Number.isFinite(parsedCode) && parsedCode >= 400 && parsedCode < 600
               ? parsedCode
               : 502;
-          const tag = params.provider === 'groq' ? 'Groq' : 'OpenRouter';
+          const tag =
+            params.provider === 'groq'
+              ? 'Groq'
+              : params.provider === 'nvidia'
+                ? 'NVIDIA'
+                : 'OpenRouter';
           console.error(`[TalkoSpark][${tag}] Stream error payload`, {
             model: params.model,
             errorStatus,
@@ -354,6 +385,60 @@ async function* streamGroqChat(params: {
   yield* parseOpenAiCompatibleSse({
     response: resp,
     provider: 'groq',
+    model: params.model,
+  });
+}
+
+async function* streamNvidiaChat(params: {
+  model: string;
+  messages: ChatCompletionMessage[];
+  signal?: AbortSignal;
+}): AsyncGenerator<string, void, void> {
+  const apiKey = getNvidiaApiKey();
+  if (!apiKey) {
+    throw new OpenRouterApiError(
+      503,
+      'missing_key',
+      'NVIDIA_API_KEY is not configured',
+      'nvidia'
+    );
+  }
+
+  const resp = await fetch(`${getNvidiaBaseUrl()}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify({
+      model: params.model,
+      messages: params.messages,
+      stream: true,
+      max_tokens: 4096,
+    }),
+    signal: params.signal,
+  });
+
+  if (!resp.ok || !resp.body) {
+    const rawBody = await resp.text().catch(() => '');
+    console.error('[TalkoSpark][NVIDIA] HTTP error', {
+      status: resp.status,
+      model: params.model,
+      retryAfter: resp.headers.get('retry-after'),
+      body: rawBody.slice(0, 1200),
+    });
+    throw new OpenRouterApiError(
+      resp.status,
+      rawBody,
+      `NVIDIA HTTP ${resp.status}`,
+      'nvidia'
+    );
+  }
+
+  yield* parseOpenAiCompatibleSse({
+    response: resp,
+    provider: 'nvidia',
     model: params.model,
   });
 }
@@ -493,9 +578,13 @@ async function* streamOpenRouterChat(params: {
 }
 
 /**
- * Streams chat completions using Groq as the primary provider when GROQ_API_KEY
- * is configured, falling back to OpenRouter ONLY if Groq fails before yielding
- * any content chunk (429, 5xx, network error, missing key, etc.).
+ * Streams chat completions in priority order:
+ *   1. Groq (primary, when GROQ_API_KEY is configured)
+ *   2. NVIDIA NIM (second fallback, when NVIDIA_API_KEY is configured)
+ *   3. OpenRouter (third fallback, when OPENROUTER_API_KEY is configured)
+ * Falls back to the next provider ONLY if the current one fails before
+ * yielding any content chunk. Once streaming has started, errors propagate
+ * without restarting the reply.
  */
 async function* streamTalkoSparkChat(params: {
   messages: ChatCompletionMessage[];
@@ -503,9 +592,13 @@ async function* streamTalkoSparkChat(params: {
   onModelSelected?: (model: string) => void;
 }): AsyncGenerator<string, void, void> {
   const groqKey = getGroqApiKey();
+  const nvidiaKey = getNvidiaApiKey();
   const openRouterKey = getOpenRouterApiKey();
   const groqModel = getGroqModel();
+  const nvidiaModel = getNvidiaModel();
   const openRouterModel = getOpenRouterModel();
+
+  let lastError: unknown = null;
 
   if (groqKey) {
     let emittedAny = false;
@@ -524,23 +617,65 @@ async function* streamTalkoSparkChat(params: {
       if (params.signal?.aborted || emittedAny) {
         throw err;
       }
-      if (!openRouterKey) {
-        throw err;
+      lastError = err;
+      if (nvidiaKey || openRouterKey) {
+        console.warn('[TalkoSpark] Groq failed before first chunk, falling back', {
+          groqModel,
+          nextProvider: nvidiaKey ? 'nvidia' : 'openrouter',
+          reason: err instanceof Error ? err.message : String(err),
+        });
       }
-      console.warn('[TalkoSpark] Groq failed before first chunk, falling back to OpenRouter', {
-        groqModel,
-        openRouterModel,
-        reason: err instanceof Error ? err.message : String(err),
-      });
     }
   }
 
-  params.onModelSelected?.(openRouterModel);
-  yield* streamOpenRouterChat({
-    model: openRouterModel,
-    messages: params.messages,
-    signal: params.signal,
-  });
+  if (nvidiaKey) {
+    let emittedAny = false;
+    params.onModelSelected?.(nvidiaModel);
+    try {
+      for await (const chunk of streamNvidiaChat({
+        model: nvidiaModel,
+        messages: params.messages,
+        signal: params.signal,
+      })) {
+        emittedAny = true;
+        yield chunk;
+      }
+      return;
+    } catch (err) {
+      if (params.signal?.aborted || emittedAny) {
+        throw err;
+      }
+      lastError = err;
+      if (openRouterKey) {
+        console.warn('[TalkoSpark] NVIDIA failed before first chunk, falling back to OpenRouter', {
+          nvidiaModel,
+          openRouterModel,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  if (openRouterKey) {
+    params.onModelSelected?.(openRouterModel);
+    yield* streamOpenRouterChat({
+      model: openRouterModel,
+      messages: params.messages,
+      signal: params.signal,
+    });
+    return;
+  }
+
+  if (lastError) {
+    throw lastError;
+  }
+
+  throw new OpenRouterApiError(
+    503,
+    'missing_key',
+    'No AI provider API key is configured',
+    'openrouter'
+  );
 }
 
 function checkSlidingRateLimit(userId: string): { allowed: boolean; retryAfterSec: number } {
@@ -888,10 +1023,7 @@ export function registerTalkoAiRoutes(app: Express): void {
     const quota = await checkDailyQuota(admin, auth.user.id);
     const imageProvider = getImageGenerationProvider();
 
-    const hasGroqKey = Boolean(getGroqApiKey());
-    const visionSupported = hasGroqKey
-      ? true
-      : await checkOpenRouterModelSupportsVision(getOpenRouterModel());
+    const visionSupported = await isVisionSupported();
 
     res.json({
       configured: isAnyAiProviderConfigured(),
@@ -966,9 +1098,7 @@ export function registerTalkoAiRoutes(app: Express): void {
 
     let visionPayload: { base64: string; mimeType: string } | null = null;
     if (rawImageBase64) {
-      const supportsVision = getGroqApiKey()
-        ? true
-        : await checkOpenRouterModelSupportsVision(getOpenRouterModel());
+      const supportsVision = await isVisionSupported();
       if (!supportsVision) {
         res.status(400).json({
           error: 'Talko Spark şu an görsel analizini desteklemiyor.',
@@ -1408,9 +1538,7 @@ export function registerTalkoAiRoutes(app: Express): void {
         // Securely read attached image ONLY after membership verification
         let visionPayload: { base64: string; mimeType: string } | null = null;
         if (triggerMsg.message_type === 'image' && triggerMsg.media_path) {
-          const supportsVision = getGroqApiKey()
-            ? true
-            : await checkOpenRouterModelSupportsVision(getOpenRouterModel());
+          const supportsVision = await isVisionSupported();
           if (!supportsVision) {
             throw new Error(
               'Talko Spark şu an görsel analizini desteklemiyor.'
