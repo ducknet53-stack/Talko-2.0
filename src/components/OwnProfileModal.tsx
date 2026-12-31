@@ -29,6 +29,7 @@ import {
   getRewardCatalogEntry,
   sendInventoryRewardToFriend,
 } from '../lib/gifts';
+import { GiftRewardIcon } from './GiftRewardIcon';
 import { ProfileGiftShowcase } from './ProfileGiftShowcase';
 import { ALLOWED_IMAGE_ACCEPT, MAX_IMAGE_SIZE_LABEL } from '../lib/media';
 import {
@@ -1000,16 +1001,25 @@ export const OwnProfileModal: React.FC<OwnProfileModalProps> = ({
                                 className="w-full h-full object-cover"
                               />
                             ) : (
-                              <div className="w-full h-full flex items-center justify-center text-xl bg-gradient-to-br from-sky-500 to-indigo-600 text-white">
-                                {catalog?.emoji ?? '🎁'}
+                              <div className="w-full h-full flex items-center justify-center text-[#F5D77F] bg-gradient-to-br from-[#0B1224] to-[#1D2D50]">
+                                <GiftRewardIcon
+                                  code={item.rewardCode}
+                                  className="w-5 h-5"
+                                />
                               </div>
                             )}
                           </div>
 
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <p className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white truncate">
-                                {catalog?.emoji ?? '🎁'} {item.rewardName}
+                              <p className="text-xs sm:text-sm font-bold text-gray-900 dark:text-white flex items-center gap-1.5 min-w-0">
+                                <GiftRewardIcon
+                                  code={item.rewardCode}
+                                  className={`w-4 h-4 shrink-0 ${
+                                    catalog?.rarityTextClass ?? ''
+                                  }`}
+                                />
+                                <span className="truncate">{item.rewardName}</span>
                               </p>
                               <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-gray-900 text-white dark:bg-white dark:text-gray-900 text-[10px] font-extrabold tabular-nums">
                                 x{item.quantity}

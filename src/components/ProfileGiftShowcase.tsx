@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Gift } from 'lucide-react';
 import { getRewardCatalogEntry, isNewYearRewardCode } from '../lib/gifts';
 import type { PublicGiftShowcaseItem } from '../types/talko';
+import { GiftRewardIcon } from './GiftRewardIcon';
 
 interface ProfileGiftShowcaseProps {
   items: PublicGiftShowcaseItem[];
@@ -74,15 +75,24 @@ export const ProfileGiftShowcase: React.FC<ProfileGiftShowcaseProps> = ({
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <div className="w-full h-full flex items-center justify-center text-base text-white bg-gradient-to-br from-[#0B1224] to-[#1D2D50]">
-                    {entry.emoji}
+                  <div className="w-full h-full flex items-center justify-center text-[#F5D77F] bg-gradient-to-br from-[#0B1224] to-[#1D2D50]">
+                    <GiftRewardIcon
+                      code={item.rewardCode}
+                      className="w-5 h-5"
+                    />
                   </div>
                 )}
               </div>
 
               <div className="min-w-0 flex-1">
-                <p className="text-[11.5px] font-semibold text-gray-900 dark:text-white truncate leading-tight">
-                  {item.rewardName}
+                <p className="text-[11.5px] font-semibold text-gray-900 dark:text-white leading-tight flex items-center gap-1 min-w-0">
+                  {isNewYear && (
+                    <GiftRewardIcon
+                      code={item.rewardCode}
+                      className={`w-3 h-3 shrink-0 ${entry.rarityTextClass}`}
+                    />
+                  )}
+                  <span className="truncate">{item.rewardName}</span>
                 </p>
                 <p className="text-[10.5px] leading-tight mt-0.5 truncate tabular-nums">
                   <span className={`font-semibold ${entry.rarityTextClass}`}>

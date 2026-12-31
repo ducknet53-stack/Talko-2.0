@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  Clock,
   Gift,
   ImagePlus,
   Loader2,
@@ -44,6 +45,7 @@ import type {
   ProfileRecord,
 } from '../types/talko';
 import { FormattedAnnouncementText } from './FormattedAnnouncementText';
+import { GiftRewardIcon } from './GiftRewardIcon';
 import { OfficialBadge } from './OfficialBadge';
 import { OfficialFestivalManager } from './OfficialFestivalManager';
 import { SnowSurpriseGiftCard } from './SnowSurpriseGiftCard';
@@ -852,13 +854,14 @@ export const OfficialAnnouncementPanel: React.FC<
                     aria-selected={isNewYearGift}
                     disabled={isAnySending}
                     onClick={() => handleSelectGiftCampaign('new_year_surprise')}
-                    className={`min-h-[44px] px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer disabled:opacity-60 ${
+                    className={`min-h-[44px] px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-60 ${
                       isNewYearGift
                         ? 'bg-[#0B1224] text-[#F5D77F] shadow-xs border border-[#D4AF37]/40'
                         : 'text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white'
                     }`}
                   >
-                    Yılbaşı Sürprizi 2027
+                    <Gift className="w-4 h-4 shrink-0" />
+                    <span>Yılbaşı Sürprizi 2027</span>
                   </button>
                 </div>
 
@@ -877,10 +880,15 @@ export const OfficialAnnouncementPanel: React.FC<
                       <h2 className="font-display text-sm sm:text-base font-bold text-gray-900 dark:text-white">
                         {activeGiftTitle}
                       </h2>
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                        {isNewYearGift
-                          ? 'Kilit açılış: 1 Ocak 2027 · 00:00 (İstanbul)'
-                          : 'Her alıcıya 1 adet açılmamış Kar Sürprizi hediye kutusu gönderilir.'}
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400 flex items-center gap-1">
+                        {isNewYearGift ? (
+                          <>
+                            <Clock className="w-3 h-3 shrink-0 text-[#B8860B] dark:text-[#F5D77F]" />
+                            <span>Kilit açılış: 1 Ocak 2027 · 00:00 (İstanbul)</span>
+                          </>
+                        ) : (
+                          'Her alıcıya 1 adet açılmamış Kar Sürprizi hediye kutusu gönderilir.'
+                        )}
                       </p>
                     </div>
                   </div>
@@ -930,8 +938,14 @@ export const OfficialAnnouncementPanel: React.FC<
                           className="w-10 h-10 rounded-lg object-cover shrink-0 border border-gray-100 dark:border-gray-800"
                         />
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-gray-900 dark:text-white truncate">
-                            {reward.emoji} {reward.name}
+                          <p className="text-xs font-bold text-gray-900 dark:text-white flex items-center gap-1.5 min-w-0">
+                            <GiftRewardIcon
+                              code={reward.code}
+                              className={`w-3.5 h-3.5 shrink-0 ${
+                                isNewYearGift ? reward.rarityTextClass : ''
+                              }`}
+                            />
+                            <span className="truncate">{reward.name}</span>
                           </p>
                           <p className="text-[11px] text-gray-500 dark:text-gray-400 tabular-nums">
                             {reward.rarity} · {reward.dropRateLabel}

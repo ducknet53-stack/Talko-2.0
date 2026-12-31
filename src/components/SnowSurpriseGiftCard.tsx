@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   Gift,
   Loader2,
   Lock,
@@ -17,6 +18,7 @@ import {
   SNOW_SURPRISE_BOX_IMAGE_URL,
 } from '../lib/gifts';
 import type { ChatMessageItem, GiftCode } from '../types/talko';
+import { GiftRewardIcon } from './GiftRewardIcon';
 
 interface SnowSurpriseGiftCardProps {
   msg?: ChatMessageItem;
@@ -233,8 +235,11 @@ export const SnowSurpriseGiftCard: React.FC<SnowSurpriseGiftCardProps> = ({
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-4xl bg-gradient-to-br from-[#0B1224] to-[#1D2D50] text-white">
-                  {catalog?.emoji ?? '🎁'}
+                <div className="w-full h-full flex items-center justify-center text-4xl bg-gradient-to-br from-[#0B1224] to-[#1D2D50] text-[#F5D77F]">
+                  <GiftRewardIcon
+                    code={share.rewardCode}
+                    className="w-12 h-12"
+                  />
                 </div>
               )}
               <div
@@ -245,13 +250,19 @@ export const SnowSurpriseGiftCard: React.FC<SnowSurpriseGiftCardProps> = ({
 
             <div className="space-y-1">
               <p
-                className={`font-display text-sm sm:text-base font-bold leading-tight ${
+                className={`font-display text-sm sm:text-base font-bold leading-tight inline-flex items-center justify-center gap-1.5 ${
                   isOutgoing || isNewYearShared
                     ? 'text-white'
                     : 'text-gray-900 dark:text-white'
                 }`}
               >
-                {catalog?.emoji ?? '🎁'} {share.rewardName}
+                <GiftRewardIcon
+                  code={share.rewardCode}
+                  className={`w-4 h-4 shrink-0 ${
+                    isNewYearShared ? 'text-[#F5D77F]' : ''
+                  }`}
+                />
+                <span>{share.rewardName}</span>
               </p>
               <div className="inline-flex items-center justify-center">
                 <span
@@ -369,14 +380,24 @@ export const SnowSurpriseGiftCard: React.FC<SnowSurpriseGiftCardProps> = ({
       {/* Header Copy */}
       <div className="space-y-1">
         <p
-          className={`font-display text-sm sm:text-base font-extrabold tracking-tight ${
+          className={`font-display text-sm sm:text-base font-extrabold tracking-tight flex items-center gap-1.5 ${
             isOutgoing ? 'text-white' : 'text-gray-900 dark:text-white'
           }`}
         >
-          {headerTitle}
+          {isNewYearBox && (
+            <Gift
+              aria-hidden="true"
+              className={`w-4 h-4 shrink-0 ${
+                isOutgoing
+                  ? 'text-[#F5D77F]'
+                  : 'text-[#B8860B] dark:text-[#F5D77F]'
+              }`}
+            />
+          )}
+          <span>{headerTitle}</span>
         </p>
         <p
-          className={`text-xs sm:text-[13px] font-medium leading-snug ${
+          className={`text-xs sm:text-[13px] font-medium leading-snug flex items-center gap-1.5 ${
             isOutgoing
               ? 'text-blue-50'
               : isNewYearBox
@@ -384,7 +405,13 @@ export const SnowSurpriseGiftCard: React.FC<SnowSurpriseGiftCardProps> = ({
                 : 'text-gray-700 dark:text-gray-200'
           }`}
         >
-          {headerSubtitle}
+          {isNewYearBox &&
+            (isLocked ? (
+              <Clock aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Sparkles aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+            ))}
+          <span>{headerSubtitle}</span>
         </p>
         {customMessageText && (
           <p
@@ -461,8 +488,11 @@ export const SnowSurpriseGiftCard: React.FC<SnowSurpriseGiftCardProps> = ({
                   className="w-full h-full object-cover"
                 />
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-4xl bg-gradient-to-br from-[#0B1224] to-[#1D2D50] text-white">
-                  {rewardEntry.emoji}
+                <div className="w-full h-full flex items-center justify-center text-4xl bg-gradient-to-br from-[#0B1224] to-[#1D2D50] text-[#F5D77F]">
+                  <GiftRewardIcon
+                    code={rewardEntry.code}
+                    className="w-14 h-14"
+                  />
                 </div>
               )}
               <div
@@ -473,13 +503,19 @@ export const SnowSurpriseGiftCard: React.FC<SnowSurpriseGiftCardProps> = ({
 
             <div className="space-y-1">
               <p
-                className={`font-display text-sm sm:text-base font-bold ${
+                className={`font-display text-sm sm:text-base font-bold inline-flex items-center justify-center gap-1.5 ${
                   isOutgoing || isNewYearBox
                     ? 'text-white'
                     : 'text-gray-900 dark:text-white'
                 }`}
               >
-                {rewardEntry.emoji} {delivery?.rewardName || rewardEntry.name}
+                <GiftRewardIcon
+                  code={rewardEntry.code}
+                  className={`w-4 h-4 shrink-0 ${
+                    isNewYearBox ? 'text-[#F5D77F]' : ''
+                  }`}
+                />
+                <span>{delivery?.rewardName || rewardEntry.name}</span>
               </p>
               <span
                 className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold ${
@@ -592,8 +628,12 @@ export const SnowSurpriseGiftCard: React.FC<SnowSurpriseGiftCardProps> = ({
             {isLocked && (
               <div
                 aria-label="Kilit açılma geri sayımı"
-                className="relative mt-2 w-full rounded-xl bg-[#070C18]/80 border border-[#D4AF37]/35 px-3 py-2"
+                className="relative mt-2 w-full rounded-xl bg-[#070C18]/80 border border-[#D4AF37]/35 px-3 py-2 space-y-1.5"
               >
+                <div className="flex items-center justify-center gap-1 text-[10px] font-semibold tracking-wide text-[#F5D77F]/90 uppercase">
+                  <Clock aria-hidden="true" className="w-3 h-3 shrink-0" />
+                  <span>Açılışa Kalan Süre</span>
+                </div>
                 <div className="grid grid-cols-4 gap-1.5 text-center tabular-nums">
                   {[
                     { value: countdown.days, label: 'GÜN' },

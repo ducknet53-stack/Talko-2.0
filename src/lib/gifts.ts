@@ -3,10 +3,6 @@ import iceCrystalImg from '../assets/images/reward_ice_crystal_1796836045617.jpg
 import miniSnowmanImg from '../assets/images/reward_mini_snowman_1796836046030.jpg';
 import legendaryIceCrownImg from '../assets/images/reward_legendary_ice_crown_1796836046617.jpg';
 import newYearGiftBoxImg from '../assets/images/new_year_gift_box_1798730648540.jpg';
-import fireworksImg from '../assets/images/reward_fireworks_1798730649037.jpg';
-import newYearTreeImg from '../assets/images/reward_new_year_tree_1798730648577.jpg';
-import goldenStarImg from '../assets/images/reward_golden_star_1798730649620.jpg';
-import crown2027Img from '../assets/images/reward_crown_2027_1798730649649.jpg';
 import type {
   AnnouncementAudienceMode,
   AnnouncementFailureItem,
@@ -104,10 +100,11 @@ export const GIFT_REWARDS_CATALOG: Record<
   fireworks: {
     code: 'fireworks',
     name: 'Havai Fişek',
-    emoji: '🎆',
+    emoji: '',
     rarity: 'Yaygın',
     dropRateLabel: '%50',
-    imageUrl: fireworksImg,
+    imageUrl:
+      '/assets/aistudio/media-generation-yilbasi-havai-fisek-0-88c550c2-a7b5-4ff3-9456-3ac58b20276a_44608235.webp',
     animationClass: 'talko-reward-crystal',
     frameGradientClass:
       'from-[#0B1224] via-[#14213D] to-[#1D2D50] border-[#D4AF37]/45 dark:border-[#D4AF37]/50',
@@ -119,10 +116,11 @@ export const GIFT_REWARDS_CATALOG: Record<
   new_year_tree: {
     code: 'new_year_tree',
     name: 'Yılbaşı Ağacı',
-    emoji: '🎄',
+    emoji: '',
     rarity: 'Ender',
     dropRateLabel: '%30',
-    imageUrl: newYearTreeImg,
+    imageUrl:
+      '/assets/aistudio/media-generation-yilbasi-agac-0-f265a2cf-4263-4a27-9af9-4bf2043f572b_79ea1a2d.webp',
     animationClass: 'talko-reward-snowman',
     frameGradientClass:
       'from-[#0B1224] via-[#12263A] to-[#1B3A4B] border-[#D4AF37]/55 dark:border-[#D4AF37]/60',
@@ -134,10 +132,11 @@ export const GIFT_REWARDS_CATALOG: Record<
   golden_star: {
     code: 'golden_star',
     name: 'Altın Yıldız',
-    emoji: '⭐',
+    emoji: '',
     rarity: 'Nadir',
     dropRateLabel: '%15',
-    imageUrl: goldenStarImg,
+    imageUrl:
+      '/assets/aistudio/media-generation-yilbasi-altin-yildiz-0-eb8da9c9-f402-419d-8629-d91e883679a0_38007435.webp',
     animationClass: 'talko-reward-crown',
     frameGradientClass:
       'from-[#0B1224] via-[#1B2A4A] to-[#2B2542] border-[#E5C158]/65 dark:border-[#F5D77F]/60',
@@ -149,10 +148,11 @@ export const GIFT_REWARDS_CATALOG: Record<
   crown_2027: {
     code: 'crown_2027',
     name: '2027 Tacı',
-    emoji: '👑',
+    emoji: '',
     rarity: 'Efsanevi',
     dropRateLabel: '%5',
-    imageUrl: crown2027Img,
+    imageUrl:
+      '/assets/aistudio/media-generation-yilbasi-2027-tac-0-0aa537fc-ab4a-4d12-abe3-7f10ae3f31f3_4cb00839.webp',
     animationClass: 'talko-reward-crown',
     frameGradientClass:
       'from-[#0B1224] via-[#261E14] to-[#14213D] border-[#F5D77F]/80 dark:border-[#F5D77F]/75',
