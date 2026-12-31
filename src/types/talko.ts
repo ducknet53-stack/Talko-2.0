@@ -260,6 +260,8 @@ export interface UserDirectoryItem {
   equippedProfileTheme?: WinterCosmeticCode | null;
   createdAt?: string | null;
   lastSeenAt?: string | null;
+  isBanned?: boolean;
+  isDeleted?: boolean;
 }
 
 export interface ProfileRecord {

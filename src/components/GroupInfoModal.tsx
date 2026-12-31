@@ -770,7 +770,7 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
                                   iconClassName="w-5 h-5"
                                 />
                               </div>
-                              {!member.isOfficial && (
+                              {!member.isOfficial && !member.isBanned && (
                                 <PresenceDot
                                   isOnline={Boolean(onlineUserIds?.has(member.id))}
                                   size="xs"
@@ -791,6 +791,11 @@ export const GroupInfoModal: React.FC<GroupInfoModalProps> = ({
                                     badgeUrl={verifiedBadgeUrl}
                                     size="xs"
                                   />
+                                )}
+                                {member.isBanned && (
+                                  <span className="inline-flex items-center text-[10px] font-semibold text-red-700 dark:text-red-300 bg-red-100/90 dark:bg-red-900/45 px-1.5 py-0.5 rounded-md shrink-0 whitespace-nowrap">
+                                    Banlı
+                                  </span>
                                 )}
                                 {isMemberAdmin && (
                                   <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0066FF] dark:text-blue-300 bg-blue-100/80 dark:bg-blue-900/50 px-1.5 py-0.5 rounded-md shrink-0 whitespace-nowrap">

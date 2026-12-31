@@ -568,9 +568,171 @@ export async function fetchDirectoryProfiles(
   }
 }
 
+export interface ProfileAvailability {
+  exists: boolean;
+  isBanned: boolean;
+  isDeleted: boolean;
+  checked: boolean;
+}
+
+function isMissingFunctionError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  const msg = (error.message ?? '').toLowerCase();
+  return (
+    error.code === '42883' ||
+    error.code === 'PGRST202' ||
+    msg.includes('could not find the function') ||
+    msg.includes('does not exist')
+  );
+}
+
+async function getCurrentAccessToken(): Promise<string | null> {
+  if (!supabase) return null;
+  try {
+    const { data } = await supabase.auth.getSession();
+    return data?.session?.access_token ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchProfileAvailability(
+  profileId: string
+): Promise<ProfileAvailability> {
+  if (!supabase || !profileId) {
+    return {
+      exists: false,
+      isBanned: false,
+      isDeleted: false,
+      checked: false,
+    };
+  }
+
+  try {
+    const rpcRes = await supabase.rpc('get_profile_card_status', {
+      p_profile_id: profileId,
+    });
+
+    if (!rpcRes.error) {
+      const rawRow = (
+        Array.isArray(rpcRes.data) ? rpcRes.data[0] : rpcRes.data
+      ) as
+        | {
+            profile_exists?: boolean;
+            is_banned?: boolean;
+            is_deleted?: boolean;
+          }
+        | null
+        | undefined;
+      if (rawRow) {
+        const isDeleted = Boolean(rawRow.is_deleted || !rawRow.profile_exists);
+        return {
+          exists: Boolean(rawRow.profile_exists && !isDeleted),
+          isBanned: Boolean(rawRow.is_banned),
+          isDeleted,
+          checked: true,
+        };
+      }
+    } else if (!isMissingFunctionError(rpcRes.error)) {
+      logSupabaseError('get_profile_card_status', rpcRes.error);
+    }
+  } catch (err) {
+    logSupabaseError('get_profile_card_status exception', err);
+  }
+
+  const token = await getCurrentAccessToken();
+  if (!token) {
+    return {
+      exists: true,
+      isBanned: false,
+      isDeleted: false,
+      checked: false,
+    };
+  }
+
+  try {
+    const res = await fetch(
+      `/api/profiles/${encodeURIComponent(profileId)}/status`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+    if (!res.ok) {
+      return {
+        exists: true,
+        isBanned: false,
+        isDeleted: false,
+        checked: false,
+      };
+    }
+    const payload = (await res.json()) as {
+      exists?: boolean;
+      isBanned?: boolean;
+      isDeleted?: boolean;
+    };
+    const isDeleted = Boolean(payload.isDeleted || payload.exists === false);
+    return {
+      exists: !isDeleted,
+      isBanned: Boolean(payload.isBanned),
+      isDeleted,
+      checked: true,
+    };
+  } catch {
+    return {
+      exists: true,
+      isBanned: false,
+      isDeleted: false,
+      checked: false,
+    };
+  }
+}
+
+export async function fetchGroupMemberStatuses(
+  conversationId: string
+): Promise<Record<string, { isBanned: boolean; isDeleted: boolean }>> {
+  if (!supabase || !conversationId) return {};
+  const token = await getCurrentAccessToken();
+  if (!token) return {};
+
+  try {
+    const res = await fetch('/api/profiles/status-batch', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ conversationId }),
+    });
+    if (!res.ok) return {};
+    const payload = (await res.json()) as {
+      statuses?: Record<string, { isBanned?: boolean; isDeleted?: boolean }>;
+    };
+    const result: Record<string, { isBanned: boolean; isDeleted: boolean }> =
+      {};
+    if (payload?.statuses && typeof payload.statuses === 'object') {
+      for (const [id, st] of Object.entries(payload.statuses)) {
+        result[id] = {
+          isBanned: Boolean(st?.isBanned),
+          isDeleted: Boolean(st?.isDeleted),
+        };
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
 export async function fetchProfileById(profileId: string): Promise<{
   user: UserDirectoryItem | null;
   error: string | null;
+  isBanned?: boolean;
+  isDeleted?: boolean;
 }> {
   if (!supabase) {
     return {
@@ -580,38 +742,57 @@ export async function fetchProfileById(profileId: string): Promise<{
   }
 
   try {
-    let result = await supabase
-      .from('profiles')
-      .select(DIRECTORY_SELECT_FIELDS)
-      .eq('id', profileId)
-      .maybeSingle();
-
-    if (result.error && isMissingProfileColumnError(result.error)) {
-      result = await supabase
+    const runProfileQuery = async () => {
+      let result = await supabase!
         .from('profiles')
-        .select(
-          isMissingCosmeticColumnError(result.error)
-            ? BASE_DIRECTORY_SELECT_FIELDS
-            : LEGACY_DIRECTORY_SELECT_FIELDS
-        )
+        .select(DIRECTORY_SELECT_FIELDS)
         .eq('id', profileId)
         .maybeSingle();
+
       if (result.error && isMissingProfileColumnError(result.error)) {
-        result = await supabase
+        result = await supabase!
           .from('profiles')
-          .select(LEGACY_DIRECTORY_SELECT_FIELDS)
+          .select(
+            isMissingCosmeticColumnError(result.error)
+              ? BASE_DIRECTORY_SELECT_FIELDS
+              : LEGACY_DIRECTORY_SELECT_FIELDS
+          )
           .eq('id', profileId)
           .maybeSingle();
+        if (result.error && isMissingProfileColumnError(result.error)) {
+          result = await supabase!
+            .from('profiles')
+            .select(LEGACY_DIRECTORY_SELECT_FIELDS)
+            .eq('id', profileId)
+            .maybeSingle();
+        }
       }
-    }
+      return result;
+    };
 
-    const { data, error } = result;
+    const [profileResult, availability] = await Promise.all([
+      runProfileQuery(),
+      fetchProfileAvailability(profileId),
+    ]);
+
+    const { data, error } = profileResult;
+
+    if (availability.checked && availability.isDeleted) {
+      return {
+        user: null,
+        error: 'Kullanıcı profili bulunamadı.',
+        isBanned: availability.isBanned,
+        isDeleted: true,
+      };
+    }
 
     if (error) {
       logSupabaseError('fetchProfileById', error);
       return {
         user: null,
         error: 'Profil bilgileri alınamadı.',
+        isBanned: availability.checked ? availability.isBanned : undefined,
+        isDeleted: availability.checked ? availability.isDeleted : undefined,
       };
     }
 
@@ -619,12 +800,22 @@ export async function fetchProfileById(profileId: string): Promise<{
       return {
         user: null,
         error: 'Kullanıcı profili bulunamadı.',
+        isBanned: availability.checked ? availability.isBanned : false,
+        isDeleted: true,
       };
     }
 
+    const mapped = mapProfileToDirectoryItem(data as unknown as ProfileRecord);
+    if (availability.checked) {
+      mapped.isBanned = availability.isBanned;
+      mapped.isDeleted = availability.isDeleted;
+    }
+
     return {
-      user: mapProfileToDirectoryItem(data as unknown as ProfileRecord),
+      user: mapped,
       error: null,
+      isBanned: availability.checked ? availability.isBanned : false,
+      isDeleted: availability.checked ? availability.isDeleted : false,
     };
   } catch (err) {
     logSupabaseError('fetchProfileById exception', err);

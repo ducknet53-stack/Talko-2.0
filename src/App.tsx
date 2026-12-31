@@ -65,6 +65,7 @@ import {
 } from './lib/presence';
 import {
   fetchDirectoryProfiles,
+  fetchGroupMemberStatuses,
   fetchOwnProfile,
   mapProfileToDirectoryItem,
   touchOwnLastSeen,
@@ -747,6 +748,26 @@ export default function App() {
         setParticipantReceipts(res.receipts);
         if (workspaceModeRef.current === 'group') {
           setGroupParticipants(res.members);
+          void fetchGroupMemberStatuses(conversationId).then((statuses) => {
+            if (
+              activeConversationIdRef.current !== conversationId ||
+              workspaceModeRef.current !== 'group' ||
+              Object.keys(statuses).length === 0
+            ) {
+              return;
+            }
+            setGroupParticipants((prev) =>
+              prev.map((member) => {
+                const st = statuses[member.id];
+                if (!st) return member;
+                return {
+                  ...member,
+                  isBanned: st.isBanned,
+                  isDeleted: st.isDeleted,
+                };
+              })
+            );
+          });
         }
       }
     },
@@ -1979,7 +2000,8 @@ export default function App() {
     : Boolean(ownProfile?.is_official || ownProfile?.account_type === 'official');
 
   const targetIsBanned =
-    workspaceMode === 'chat' && Boolean(activeChat?.otherIsBanned);
+    workspaceMode === 'chat' &&
+    Boolean(activeChat?.otherIsBanned || selectedUser?.isBanned);
 
   const targetIsOfficial =
     workspaceMode === 'chat' &&
@@ -1992,7 +2014,9 @@ export default function App() {
       prev && prev.id === activeChat.otherUserId ? null : prev
     );
     setProfileCardUser((prev) =>
-      prev && prev.id === activeChat.otherUserId ? null : prev
+      prev && prev.id === activeChat.otherUserId
+        ? { ...prev, isBanned: true }
+        : prev
     );
   }, [activeChat?.otherUserId, targetIsBanned]);
 
@@ -2671,6 +2695,14 @@ export default function App() {
 
   const handleStartChatFromProfile = useCallback(
     async (user: UserDirectoryItem | null) => {
+      if (user && (user.isBanned || user.isDeleted)) {
+        setMessagesError(
+          user.isDeleted
+            ? 'Bu kullanıcı hesabı silinmiş veya artık kullanılamıyor. Özel sohbet başlatılamaz.'
+            : 'Bu kullanıcı banlandığı için özel sohbet başlatılamaz ve mesaj gönderilemez.'
+        );
+        return;
+      }
       const userId = session?.user?.id;
       userSelectedChatRef.current = true;
       setTalkoAiOpen(false);
@@ -2768,6 +2800,9 @@ export default function App() {
 
   const handleOpenDirectChatFromCard = useCallback(
     (user: UserDirectoryItem) => {
+      if (user.isBanned || user.isDeleted) {
+        return;
+      }
       setProfileCardUser(null);
       if (
         workspaceMode === 'chat' &&
@@ -2800,12 +2835,24 @@ export default function App() {
       setProfileCardUser((prev) =>
         prev && prev.id === refreshed.id ? refreshed : prev
       );
-      setSelectedUser((prev) =>
-        prev && prev.id === refreshed.id ? refreshed : prev
+      setGroupParticipants((prev) =>
+        prev.map((m) => (m.id === refreshed.id ? refreshed : m))
       );
-      setDirectoryUsers((prev) =>
-        prev.map((u) => (u.id === refreshed.id ? refreshed : u))
-      );
+      if (refreshed.isBanned || refreshed.isDeleted) {
+        setSelectedUser((prev) =>
+          prev && prev.id === refreshed.id ? null : prev
+        );
+        setDirectoryUsers((prev) =>
+          prev.filter((u) => u.id !== refreshed.id)
+        );
+      } else {
+        setSelectedUser((prev) =>
+          prev && prev.id === refreshed.id ? refreshed : prev
+        );
+        setDirectoryUsers((prev) =>
+          prev.map((u) => (u.id === refreshed.id ? refreshed : u))
+        );
+      }
     },
     []
   );
@@ -2832,8 +2879,17 @@ export default function App() {
       const currentChat = currentConvId
         ? conversations.find((c) => c.id === currentConvId) ?? null
         : null;
-      if (currentChat && !currentChat.isGroup && currentChat.otherIsBanned) {
+      if (
+        (currentChat && !currentChat.isGroup && currentChat.otherIsBanned) ||
+        selectedUserRef.current?.isBanned
+      ) {
         setSendError('Bu hesap banlandığı için mesaj gönderemezsiniz.');
+        return false;
+      }
+      if (selectedUserRef.current?.isDeleted) {
+        setSendError(
+          'Bu kullanıcı hesabı silinmiş veya artık kullanılamıyor. Mesaj gönderemezsiniz.'
+        );
         return false;
       }
 
@@ -3087,8 +3143,17 @@ export default function App() {
       const currentChat = currentConvId
         ? conversations.find((c) => c.id === currentConvId) ?? null
         : null;
-      if (currentChat && !currentChat.isGroup && currentChat.otherIsBanned) {
+      if (
+        (currentChat && !currentChat.isGroup && currentChat.otherIsBanned) ||
+        selectedUserRef.current?.isBanned
+      ) {
         setSendError('Bu hesap banlandığı için mesaj gönderemezsiniz.');
+        return false;
+      }
+      if (selectedUserRef.current?.isDeleted) {
+        setSendError(
+          'Bu kullanıcı hesabı silinmiş veya artık kullanılamıyor. Mesaj gönderemezsiniz.'
+        );
         return false;
       }
 
@@ -3361,8 +3426,17 @@ export default function App() {
       const currentChat = currentConvId
         ? conversations.find((c) => c.id === currentConvId) ?? null
         : null;
-      if (currentChat && !currentChat.isGroup && currentChat.otherIsBanned) {
+      if (
+        (currentChat && !currentChat.isGroup && currentChat.otherIsBanned) ||
+        selectedUserRef.current?.isBanned
+      ) {
         const msg = 'Bu hesap banlandığı için mesaj gönderemezsiniz.';
+        setSendError(msg);
+        return { ok: false, error: msg };
+      }
+      if (selectedUserRef.current?.isDeleted) {
+        const msg =
+          'Bu kullanıcı hesabı silinmiş veya artık kullanılamıyor. Mesaj gönderemezsiniz.';
         setSendError(msg);
         return { ok: false, error: msg };
       }

@@ -467,7 +467,10 @@ function mapSchemaOrDbError(
   if (
     msg.includes('banland') ||
     msg.includes('susturuldu') ||
-    msg.includes('mesaj gönderilemez')
+    msg.includes('mesaj gönderilemez') ||
+    msg.includes('silinmiş') ||
+    msg.includes('silindi') ||
+    msg.includes('sohbet başlatılamaz')
   ) {
     return rawMessage;
   }

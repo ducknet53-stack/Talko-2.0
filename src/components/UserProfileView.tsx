@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, MessageSquarePlus } from 'lucide-react';
+import { AlertCircle, ArrowLeft, MessageSquarePlus } from 'lucide-react';
 import type { UserDirectoryItem } from '../types/talko';
 import { TalkoProfileShowcase } from './TalkoProfileShowcase';
 
@@ -17,6 +17,9 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   const displayName = user?.displayName ?? 'Kullanıcı Adı';
   const username = user?.username ?? 'kullanici_adi';
   const about = user?.about ?? 'Merhaba! Talko kullanıyorum.';
+  const isBanned = Boolean(user?.isBanned);
+  const isDeleted = Boolean(user?.isDeleted);
+  const chatDisabled = isBanned || isDeleted;
 
   return (
     <section
@@ -60,14 +63,32 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                 profileTheme: user?.equippedProfileTheme ?? null,
               }}
             >
+              {chatDisabled && (
+                <div
+                  role="alert"
+                  className="mt-4 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3 flex items-start gap-2 text-xs text-red-700 dark:text-red-300"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>
+                    {isDeleted
+                      ? 'Bu kullanıcı hesabı silinmiş veya artık kullanılamıyor. Özel sohbet başlatılamaz.'
+                      : 'Bu kullanıcı banlandığı için özel sohbet başlatılamaz ve mesaj gönderilemez.'}
+                  </span>
+                </div>
+              )}
+
               <div className="pt-5">
                 <button
                   type="button"
-                  onClick={() => onStartChat(user)}
-                  className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] active:scale-[0.99] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
+                  disabled={chatDisabled}
+                  onClick={() => {
+                    if (chatDisabled) return;
+                    onStartChat(user);
+                  }}
+                  className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] active:scale-[0.99] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
                 >
                   <MessageSquarePlus className="w-4 h-4 shrink-0" />
-                  <span>Sohbet Başlat</span>
+                  <span>Özel Sohbeti Aç</span>
                 </button>
               </div>
             </TalkoProfileShowcase>

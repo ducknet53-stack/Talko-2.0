@@ -37,7 +37,8 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
   const [liveUser, setLiveUser] = useState<UserDirectoryItem | null>(user);
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
+  const [isBanned, setIsBanned] = useState(Boolean(user?.isBanned));
+  const [isDeleted, setIsDeleted] = useState(Boolean(user?.isDeleted));
   const [nowTick, setNowTick] = useState(() => new Date());
   const onProfileRefreshedRef = useRef(onProfileRefreshed);
   const onProfileUnavailableRef = useRef(onProfileUnavailable);
@@ -48,7 +49,8 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
   useEffect(() => {
     setLiveUser(user);
     setFetchError(null);
-    setUnavailable(false);
+    setIsBanned(Boolean(user?.isBanned));
+    setIsDeleted(Boolean(user?.isDeleted));
   }, [user]);
 
   useEffect(() => {
@@ -70,7 +72,8 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
     const targetUserId = user.id;
     setLoading(true);
     setFetchError(null);
-    setUnavailable(false);
+    setIsBanned(Boolean(user.isBanned));
+    setIsDeleted(Boolean(user.isDeleted));
 
     void (async () => {
       try {
@@ -78,13 +81,29 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
         if (!active) return;
 
         if (res.user) {
-          setLiveUser(res.user);
-          setUnavailable(false);
-          onProfileRefreshedRef.current?.(res.user);
+          const bannedNow = Boolean(res.isBanned ?? res.user.isBanned);
+          const deletedNow = Boolean(res.isDeleted ?? res.user.isDeleted);
+          const enriched: UserDirectoryItem = {
+            ...res.user,
+            isBanned: bannedNow,
+            isDeleted: deletedNow,
+          };
+          setLiveUser(enriched);
+          setIsBanned(bannedNow);
+          setIsDeleted(deletedNow);
+          onProfileRefreshedRef.current?.(enriched);
+          if (deletedNow) {
+            onProfileUnavailableRef.current?.(targetUserId);
+          }
         } else if (res.error) {
           setFetchError(res.error);
-          if (res.error === 'Kullanıcı profili bulunamadı.') {
-            setUnavailable(true);
+          const deletedNow = Boolean(
+            res.isDeleted || res.error === 'Kullanıcı profili bulunamadı.'
+          );
+          const bannedNow = Boolean(res.isBanned);
+          setIsDeleted(deletedNow);
+          setIsBanned(bannedNow);
+          if (deletedNow) {
             onProfileUnavailableRef.current?.(targetUserId);
           }
         }
@@ -101,7 +120,7 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
     return () => {
       active = false;
     };
-  }, [open, user?.id]);
+  }, [open, user?.id, user?.isBanned, user?.isDeleted]);
 
   useEffect(() => {
     if (!open) return;
@@ -123,11 +142,19 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
   const trimmedUsername = liveUser.username?.trim() || '';
   const trimmedAbout = liveUser.about?.trim() || '';
   const joinedDateLabel = formatTalkoJoinedDate(liveUser.createdAt);
+  const unavailable = isBanned || isDeleted;
+  const dmButtonDisabled = unavailable || loading;
   const statusInfo = formatLastSeenStatus({
-    isOnline,
-    lastSeenAt: liveUser.lastSeenAt,
+    isOnline: unavailable ? false : isOnline,
+    lastSeenAt: unavailable ? null : liveUser.lastSeenAt,
     now: nowTick,
   });
+
+  const warningMessage = isDeleted
+    ? 'Bu kullanıcı hesabı silinmiş veya artık kullanılamıyor. Özel sohbet başlatılamaz.'
+    : isBanned
+      ? 'Bu kullanıcı banlandığı için özel sohbet başlatılamaz ve mesaj gönderilemez.'
+      : null;
 
   return (
     <div
@@ -176,12 +203,12 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
             showDisplayName={Boolean(trimmedDisplayName)}
             username={trimmedUsername}
             about={trimmedAbout}
-            avatarUrl={liveUser.avatarUrl}
+            avatarUrl={isDeleted ? null : liveUser.avatarUrl}
             userId={liveUser.id}
             isOfficial={isOfficial}
-            isVerified={liveUser.isVerified}
+            isVerified={unavailable ? false : liveUser.isVerified}
             verifiedBadgeUrl={verifiedBadgeUrl}
-            role={liveUser.role ?? null}
+            role={unavailable ? null : liveUser.role ?? null}
             cosmetics={{
               avatarFrame: liveUser.equippedAvatarFrame ?? null,
               profileBadge: liveUser.equippedProfileBadge ?? null,
@@ -191,9 +218,9 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
             isOnline={statusInfo.isOnline}
             statusLabel={statusInfo.label}
             joinedDateLabel={joinedDateLabel}
-            showPresence
+            showPresence={!unavailable}
             belowAvatarSlot={
-              fetchError && !trimmedDisplayName ? (
+              fetchError && !trimmedDisplayName && !warningMessage ? (
                 <div
                   role="alert"
                   className="mb-4 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3 flex items-start gap-2 text-xs text-red-700 dark:text-red-300"
@@ -204,24 +231,28 @@ export const UserProfileCardModal: React.FC<UserProfileCardModalProps> = ({
               ) : undefined
             }
           >
-            {unavailable && (
+            {warningMessage && (
               <div
                 role="alert"
                 className="mt-4 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3 flex items-start gap-2 text-xs text-red-700 dark:text-red-300"
               >
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>
-                  Bu kullanıcı hesabı banlanmış veya şu anda kullanılamıyor. Özel
-                  sohbet başlatılamaz.
-                </span>
+                <span>{warningMessage}</span>
               </div>
             )}
 
             <div className="pt-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
               <button
                 type="button"
-                disabled={unavailable}
-                onClick={() => onOpenDirectChat(liveUser)}
+                disabled={dmButtonDisabled}
+                onClick={() => {
+                  if (dmButtonDisabled) return;
+                  onOpenDirectChat({
+                    ...liveUser,
+                    isBanned,
+                    isDeleted,
+                  });
+                }}
                 className="flex-1 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#0066FF] hover:bg-[#0052CC] active:scale-[0.99] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0066FF]"
               >
                 <MessageSquarePlus className="w-4 h-4 shrink-0" />
