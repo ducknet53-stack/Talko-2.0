@@ -3,6 +3,11 @@ import type { Express, Request, Response } from 'express';
 import crypto from 'node:crypto';
 import { getImageGenerationProvider } from './aiImageProvider.ts';
 import {
+  DEFAULT_GROQ_MODEL,
+  DEFAULT_SPARK_BASE_SYSTEM_PROMPT,
+  getActiveSparkConfig,
+} from './sparkConfigService.ts';
+import {
   getSupabaseAdmin,
   isConversationMember,
   isFounderUser,
@@ -10,7 +15,6 @@ import {
 } from './supabaseAdmin.ts';
 
 const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
-const DEFAULT_GROQ_MODEL = 'qwen/qwen3.8-27b';
 
 const NVIDIA_BASE_URL = 'https://integrate.api.nvidia.com/v1';
 const DEFAULT_NVIDIA_MODEL = 'nvidia/nemotron-3.5-super-vl-120b-a12b';
@@ -57,8 +61,11 @@ function getOpenRouterModel(): string {
   return cleaned || DEFAULT_OPENROUTER_MODEL;
 }
 
-function getActivePrimaryModel(): string {
-  if (getGroqApiKey()) return getGroqModel();
+function getActivePrimaryModel(groqModelOverride?: string): string {
+  if (getGroqApiKey()) {
+    const cleanedOverride = groqModelOverride ? sanitizeModelSlug(groqModelOverride) : '';
+    return cleanedOverride || getGroqModel();
+  }
   if (getNvidiaApiKey()) return getNvidiaModel();
   return getOpenRouterModel();
 }
@@ -337,6 +344,7 @@ async function* parseOpenAiCompatibleSse(params: {
 async function* streamGroqChat(params: {
   model: string;
   messages: ChatCompletionMessage[];
+  temperature?: number;
   signal?: AbortSignal;
 }): AsyncGenerator<string, void, void> {
   const apiKey = getGroqApiKey();
@@ -349,20 +357,30 @@ async function* streamGroqChat(params: {
     );
   }
 
+  const groqPayload: Record<string, unknown> = {
+    model: params.model,
+    messages: params.messages,
+    stream: true,
+    reasoning_effort: 'low',
+    reasoning_format: 'hidden',
+    max_completion_tokens: 4096,
+  };
+  if (
+    typeof params.temperature === 'number' &&
+    Number.isFinite(params.temperature) &&
+    params.temperature >= 0 &&
+    params.temperature <= 2
+  ) {
+    groqPayload.temperature = params.temperature;
+  }
+
   const resp = await fetch(`${GROQ_BASE_URL}/chat/completions`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      model: params.model,
-      messages: params.messages,
-      stream: true,
-      reasoning_effort: 'low',
-      reasoning_format: 'hidden',
-      max_completion_tokens: 4096,
-    }),
+    body: JSON.stringify(groqPayload),
     signal: params.signal,
   });
 
@@ -392,6 +410,7 @@ async function* streamGroqChat(params: {
 async function* streamNvidiaChat(params: {
   model: string;
   messages: ChatCompletionMessage[];
+  temperature?: number;
   signal?: AbortSignal;
 }): AsyncGenerator<string, void, void> {
   const apiKey = getNvidiaApiKey();
@@ -404,6 +423,21 @@ async function* streamNvidiaChat(params: {
     );
   }
 
+  const nvidiaPayload: Record<string, unknown> = {
+    model: params.model,
+    messages: params.messages,
+    stream: true,
+    max_tokens: 4096,
+  };
+  if (
+    typeof params.temperature === 'number' &&
+    Number.isFinite(params.temperature) &&
+    params.temperature >= 0 &&
+    params.temperature <= 2
+  ) {
+    nvidiaPayload.temperature = params.temperature;
+  }
+
   const resp = await fetch(`${getNvidiaBaseUrl()}/chat/completions`, {
     method: 'POST',
     headers: {
@@ -411,12 +445,7 @@ async function* streamNvidiaChat(params: {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
     },
-    body: JSON.stringify({
-      model: params.model,
-      messages: params.messages,
-      stream: true,
-      max_tokens: 4096,
-    }),
+    body: JSON.stringify(nvidiaPayload),
     signal: params.signal,
   });
 
@@ -446,6 +475,7 @@ async function* streamNvidiaChat(params: {
 async function* streamOpenRouterChat(params: {
   model: string;
   messages: ChatCompletionMessage[];
+  temperature?: number;
   signal?: AbortSignal;
 }): AsyncGenerator<string, void, void> {
   const apiKey = getOpenRouterApiKey();
@@ -484,7 +514,7 @@ async function* streamOpenRouterChat(params: {
     const isSameBatchRetry = i > 0 && batch === attemptBatches[i - 1];
 
     // Strict guarantee: `models` array sent to OpenRouter ALWAYS has <= 3 items.
-    const payload =
+    const payload: Record<string, unknown> =
       batch.length > 1
         ? {
             model: batch[0],
@@ -497,6 +527,14 @@ async function* streamOpenRouterChat(params: {
             messages: params.messages,
             stream: true,
           };
+    if (
+      typeof params.temperature === 'number' &&
+      Number.isFinite(params.temperature) &&
+      params.temperature >= 0 &&
+      params.temperature <= 2
+    ) {
+      payload.temperature = params.temperature;
+    }
 
     resp = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
       method: 'POST',
@@ -588,13 +626,18 @@ async function* streamOpenRouterChat(params: {
  */
 async function* streamTalkoSparkChat(params: {
   messages: ChatCompletionMessage[];
+  groqModelOverride?: string;
+  temperature?: number;
   signal?: AbortSignal;
   onModelSelected?: (model: string) => void;
 }): AsyncGenerator<string, void, void> {
   const groqKey = getGroqApiKey();
   const nvidiaKey = getNvidiaApiKey();
   const openRouterKey = getOpenRouterApiKey();
-  const groqModel = getGroqModel();
+  const cleanedGroqOverride = params.groqModelOverride
+    ? sanitizeModelSlug(params.groqModelOverride)
+    : '';
+  const groqModel = cleanedGroqOverride || getGroqModel();
   const nvidiaModel = getNvidiaModel();
   const openRouterModel = getOpenRouterModel();
 
@@ -607,6 +650,7 @@ async function* streamTalkoSparkChat(params: {
       for await (const chunk of streamGroqChat({
         model: groqModel,
         messages: params.messages,
+        temperature: params.temperature,
         signal: params.signal,
       })) {
         emittedAny = true;
@@ -635,6 +679,7 @@ async function* streamTalkoSparkChat(params: {
       for await (const chunk of streamNvidiaChat({
         model: nvidiaModel,
         messages: params.messages,
+        temperature: params.temperature,
         signal: params.signal,
       })) {
         emittedAny = true;
@@ -661,6 +706,7 @@ async function* streamTalkoSparkChat(params: {
     yield* streamOpenRouterChat({
       model: openRouterModel,
       messages: params.messages,
+      temperature: params.temperature,
       signal: params.signal,
     });
     return;
@@ -720,6 +766,7 @@ function buildSystemInstruction(params: {
   userName: string;
   memories: string[];
   groupTitle?: string | null;
+  basePrompt?: string;
 }): string {
   const memoryBlock =
     params.memories.length > 0
@@ -731,17 +778,10 @@ function buildSystemInstruction(params: {
       ? `Şu an "${params.groupTitle || 'Grup Sohbeti'}" adlı grup sohbetinde etiketlenerek çağrıldın. Yanıtını tüm grup üyelerinin göreceği şekilde kısa, net, yardımsever ve saygılı tut. Kişisel veya özel bilgi varsayma.`
       : `Şu an ${params.userName || 'kullanıcı'} ile birebir özel Talko Spark sohbetindesin.`;
 
-  return `Sen Talko Spark'sın — Talko sohbet uygulamasının resmi yapay zekâ asistanısın.
+  const baseInstruction =
+    (params.basePrompt && params.basePrompt.trim()) || DEFAULT_SPARK_BASE_SYSTEM_PROMPT;
 
-Karakter ve iletişim:
-- Sürekli doğal, samimi bir Türkçe "sen" dili kullan; "siz/size/lütfen deneyiniz" gibi resmi ifadelerle "sen" dilini asla karıştırma.
-- Gerektiğinde hafif esprili ama her zaman saygılı ol.
-- Her cevabın sonuna otomatik kapanış sorusu ("Başka bir konuda yardımcı olabilir miyim?" vb.) veya emoji ekleme. Sadece devam etmek için gerçekten gerekiyorsa tek, net bir soru sor.
-- Emin olmadığın site içi menü, fiyat, özellik, limit veya kuralları asla uydurma; bilmediğini veya doğrulayamadığını açıkça söyle.
-- Kod ve JSON örneklerinde yazım hatası veya uydurma alan adı kullanma; satırları kısa ve okunabilir tut.
-- Kullanıcıdan şifre, API anahtarı, kart bilgisi, doğrulama kodu veya başka özel veri asla isteme.
-- Kendine her zaman "Talko Spark" olarak hitap et; teknik model veya sağlayıcı isimlerinden bahsetme.
-- Yanıtlarını okunaklı Markdown ile biçimlendir (kalın, italik, başlıklar, listeler, alıntılar, tablolar, kod blokları ve bağlantılar).
+  return `${baseInstruction}
 
 Yetki sınırları:
 - Kullanıcının açık onayı olmadan asla mesaj gönderme veya profil/ayar değiştirme.
@@ -1054,7 +1094,8 @@ export function registerTalkoAiRoutes(app: Express): void {
       return;
     }
 
-    const activeModel = getActivePrimaryModel();
+    const sparkConfig = await getActiveSparkConfig();
+    const activeModel = getActivePrimaryModel(sparkConfig.model);
 
     const rate = checkSlidingRateLimit(auth.user.id);
     if (!rate.allowed) {
@@ -1233,6 +1274,7 @@ export function registerTalkoAiRoutes(app: Express): void {
           scope: 'dm',
           userName: profile?.display_name || 'Kullanıcı',
           memories,
+          basePrompt: sparkConfig.system_prompt,
         }),
       },
       ...historyMessages,
@@ -1288,6 +1330,8 @@ export function registerTalkoAiRoutes(app: Express): void {
 
       for await (const deltaText of streamTalkoSparkChat({
         messages: dmMessages,
+        groqModelOverride: sparkConfig.model,
+        temperature: sparkConfig.temperature,
         signal: abortController.signal,
         onModelSelected: (m) => {
           resolvedDmModel = m;
@@ -1378,7 +1422,8 @@ export function registerTalkoAiRoutes(app: Express): void {
       return;
     }
 
-    const activeModel = getActivePrimaryModel();
+    const sparkConfig = await getActiveSparkConfig();
+    const activeModel = getActivePrimaryModel(sparkConfig.model);
 
     const body = (req.body || {}) as {
       conversationId?: string;
@@ -1650,6 +1695,7 @@ export function registerTalkoAiRoutes(app: Express): void {
               userName: callerName,
               groupTitle: conv.title,
               memories: groupMemories,
+              basePrompt: sparkConfig.system_prompt,
             }),
           },
           { role: 'user', content: userContent },
@@ -1669,6 +1715,8 @@ export function registerTalkoAiRoutes(app: Express): void {
 
         for await (const deltaText of streamTalkoSparkChat({
           messages: groupMessages,
+          groqModelOverride: sparkConfig.model,
+          temperature: sparkConfig.temperature,
           onModelSelected: (m) => {
             resolvedGroupModel = m;
           },

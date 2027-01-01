@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerTalkoAiRoutes } from './server/talkoAi.ts';
+import { registerSparkInternalRoutes } from './server/sparkConfigService.ts';
 import { registerStaffChatLogRoutes } from './server/staffChatLogs.ts';
 import { registerStaffModerationRoutes } from './server/staffModeration.ts';
 import { registerGroupManagementRoutes } from './server/groupManagement.ts';
@@ -25,6 +26,7 @@ async function startServer() {
   });
 
   registerTalkoAiRoutes(app);
+  registerSparkInternalRoutes(app);
   registerStaffChatLogRoutes(app);
   registerStaffModerationRoutes(app);
   registerGroupManagementRoutes(app);

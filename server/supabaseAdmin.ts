@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import type { Request } from 'express';
+import crypto from 'node:crypto';
 
 const DEFAULT_FOUNDER_EMAIL = 'yapayzekaatolyesi4@gmail.com';
 const DEFAULT_SUPABASE_URL = 'https://igtxvxfjoibznhthutmd.supabase.co';
@@ -218,3 +219,127 @@ export async function requireStaffUser(
     };
   }
 }
+
+export interface SparkInternalAuthResult {
+  authorized: boolean;
+  mode: 'internal_key' | 'admin_jwt' | null;
+  userId: string | null;
+  error: string | null;
+  status: number;
+}
+
+function timingSafeSecretEquals(provided: string, expected: string): boolean {
+  const providedHash = crypto.createHash('sha256').update(provided, 'utf8').digest();
+  const expectedHash = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(providedHash, expectedHash);
+}
+
+/**
+ * Strictly restricts internal Spark Data & Eval endpoints to either:
+ * 1) A valid `x-spark-internal-key` matching process.env.SPARK_INTERNAL_API_KEY
+ *    using constant-time digest comparison, OR
+ * 2) An authenticated Supabase JWT whose user is the configured founder or has
+ *    profiles.role === 'admin' (moderators and regular users are rejected).
+ */
+export async function requireSparkAdminOrInternal(
+  req: Request
+): Promise<SparkInternalAuthResult> {
+  const configuredKey = (process.env.SPARK_INTERNAL_API_KEY || '').trim();
+  const rawHeader = req.headers['x-spark-internal-key'];
+  const providedKey = typeof rawHeader === 'string' ? rawHeader.trim() : '';
+
+  if (providedKey) {
+    if (!configuredKey) {
+      return {
+        authorized: false,
+        mode: null,
+        userId: null,
+        error: 'İç servis anahtarı sunucuda yapılandırılmadı.',
+        status: 403,
+      };
+    }
+    if (timingSafeSecretEquals(providedKey, configuredKey)) {
+      return {
+        authorized: true,
+        mode: 'internal_key',
+        userId: null,
+        error: null,
+        status: 200,
+      };
+    }
+    return {
+      authorized: false,
+      mode: null,
+      userId: null,
+      error: 'Geçersiz iç servis anahtarı.',
+      status: 403,
+    };
+  }
+
+  const auth = await requireAuthenticatedUser(req);
+  if (!auth.user) {
+    return {
+      authorized: false,
+      mode: null,
+      userId: null,
+      error: auth.error || 'Yetkisiz erişim.',
+      status: auth.status,
+    };
+  }
+
+  if (isFounderUser(auth.user)) {
+    return {
+      authorized: true,
+      mode: 'admin_jwt',
+      userId: auth.user.id,
+      error: null,
+      status: 200,
+    };
+  }
+
+  const admin = getSupabaseAdmin();
+  if (!admin) {
+    return {
+      authorized: false,
+      mode: null,
+      userId: null,
+      error: 'Sunucu Supabase bağlantısı yapılandırılmadı.',
+      status: 503,
+    };
+  }
+
+  try {
+    const { data: profile, error } = await admin
+      .from('profiles')
+      .select('role')
+      .eq('id', auth.user.id)
+      .maybeSingle();
+
+    if (error || !profile || profile.role !== 'admin') {
+      return {
+        authorized: false,
+        mode: null,
+        userId: null,
+        error: 'Bu işlem için yalnızca yönetici yetkisi veya iç servis anahtarı gerekir.',
+        status: 403,
+      };
+    }
+
+    return {
+      authorized: true,
+      mode: 'admin_jwt',
+      userId: auth.user.id,
+      error: null,
+      status: 200,
+    };
+  } catch {
+    return {
+      authorized: false,
+      mode: null,
+      userId: null,
+      error: 'Yetki kontrolü sırasında beklenmeyen bir hata oluştu.',
+      status: 500,
+    };
+  }
+}
+
