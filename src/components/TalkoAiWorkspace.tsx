@@ -406,7 +406,7 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
   return (
     <section
       aria-label="Talko Spark Sohbeti"
-      className="flex flex-col h-full min-h-0 bg-slate-50 dark:bg-gray-950"
+      className="flex flex-col h-full min-h-0 min-w-0 max-w-full overflow-x-hidden bg-slate-50 dark:bg-gray-950"
     >
       {/* Header */}
       <header className="h-14 shrink-0 px-3 sm:px-4 bg-white dark:bg-gray-900 border-b border-gray-100 dark:border-gray-800 flex items-center justify-between gap-2">
@@ -456,8 +456,8 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
       </header>
 
       {/* Message Feed */}
-      <div className="flex-1 min-h-0 overflow-y-auto talko-scroll px-3 sm:px-6 py-4">
-        <div className="max-w-3xl mx-auto space-y-3">
+      <div className="flex-1 min-h-0 min-w-0 max-w-full overflow-y-auto overflow-x-hidden talko-scroll px-3 sm:px-6 py-4">
+        <div className="w-full min-w-0 max-w-3xl mx-auto space-y-3">
           {confirmClear && (
             <div className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-red-700 dark:text-red-300">
@@ -535,16 +535,16 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
             return (
               <div
                 key={msg.id}
-                className={`flex items-end gap-2 ${isUser ? 'justify-end' : 'justify-start'}`}
+                className={`flex items-end gap-2 min-w-0 max-w-full ${isUser ? 'justify-end' : 'justify-start'}`}
               >
-                {!isUser && <TalkoAiAvatar size="xs" className="mb-0.5" />}
+                {!isUser && <TalkoAiAvatar size="xs" className="mb-0.5 shrink-0" />}
                 <div
-                  className={`flex flex-col max-w-[88%] sm:max-w-[78%] ${
+                  className={`flex flex-col min-w-0 max-w-[88%] sm:max-w-[78%] ${
                     isUser ? 'items-end' : 'items-start'
                   }`}
                 >
                   <div
-                    className={`rounded-[22px] shadow-2xs ${
+                    className={`min-w-0 max-w-full overflow-x-hidden [overflow-wrap:anywhere] rounded-[22px] shadow-2xs ${
                       hasLocalImage ? 'p-1.5' : 'px-3.5 py-2.5'
                     } ${
                       isUser
@@ -578,7 +578,7 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
                         )}
                         {hasText && (
                           <p
-                            className={`text-[14.5px] leading-relaxed whitespace-pre-wrap break-words ${
+                            className={`text-[14.5px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${
                               hasLocalImage ? 'px-2 pt-2' : ''
                             }`}
                           >
@@ -669,9 +669,9 @@ export const TalkoAiWorkspace: React.FC<TalkoAiWorkspaceProps> = ({
           })}
 
           {streamPhase !== 'idle' && (
-            <div className="flex items-end gap-2 justify-start">
-              <TalkoAiAvatar size="xs" className="mb-0.5" />
-              <div className="max-w-[88%] sm:max-w-[78%] rounded-[22px] rounded-bl-[6px] px-3.5 py-2.5 bg-white dark:bg-[#132033] border border-blue-200/80 dark:border-blue-900/60 shadow-2xs">
+            <div className="flex items-end gap-2 justify-start min-w-0 max-w-full">
+              <TalkoAiAvatar size="xs" className="mb-0.5 shrink-0" />
+              <div className="min-w-0 max-w-[88%] sm:max-w-[78%] overflow-x-hidden [overflow-wrap:anywhere] rounded-[22px] rounded-bl-[6px] px-3.5 py-2.5 bg-white dark:bg-[#132033] border border-blue-200/80 dark:border-blue-900/60 shadow-2xs">
                 {streamPhase === 'preparing' && !streamingText ? (
                   <div
                     role="status"

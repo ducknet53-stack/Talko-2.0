@@ -16,9 +16,9 @@ export const GroupAiTypingBubble: React.FC<GroupAiTypingBubbleProps> = ({
   stream,
 }) => {
   return (
-    <div className="flex items-end gap-2 mt-3 justify-start max-w-full">
-      <TalkoAiAvatar size="xs" className="mb-0.5" />
-      <div className="max-w-[85%] sm:max-w-[76%] md:max-w-[68%] rounded-[22px] rounded-bl-[6px] px-3.5 py-2.5 bg-white dark:bg-[#132033] border border-blue-200/80 dark:border-blue-900/60 shadow-2xs text-gray-900 dark:text-slate-100">
+    <div className="flex items-end gap-2 mt-3 justify-start min-w-0 max-w-full">
+      <TalkoAiAvatar size="xs" className="mb-0.5 shrink-0" />
+      <div className="min-w-0 max-w-[85%] sm:max-w-[76%] md:max-w-[68%] overflow-x-hidden [overflow-wrap:anywhere] rounded-[22px] rounded-bl-[6px] px-3.5 py-2.5 bg-white dark:bg-[#132033] border border-blue-200/80 dark:border-blue-900/60 shadow-2xs text-gray-900 dark:text-slate-100">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0066FF] dark:text-sky-300 mb-1.5">
           <span>Talko Spark</span>
           <span className="text-gray-400 dark:text-slate-500">·</span>

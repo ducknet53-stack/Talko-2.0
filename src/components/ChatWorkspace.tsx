@@ -2594,7 +2594,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             : isFailed
                               ? 'bg-red-600 dark:bg-red-700 text-white border border-red-400/50 dark:border-red-500/50 shadow-sm'
                               : isAiMessage
-                                ? 'bg-white dark:bg-[#132033] text-gray-900 dark:text-slate-100 border border-blue-200/80 dark:border-blue-900/60 shadow-2xs'
+                                ? 'bg-white dark:bg-[#132033] text-gray-900 dark:text-slate-100 border border-blue-200/80 dark:border-blue-900/60 shadow-2xs overflow-x-hidden [overflow-wrap:anywhere]'
                                 : isOutgoing
                                   ? `${activeChatThemeOption.outgoingBubbleClass} ${activeChatThemeOption.outgoingLinkClass}`
                                   : `${activeChatThemeOption.incomingBubbleClass} ${activeChatThemeOption.incomingLinkClass}`
@@ -2634,7 +2634,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             currentUserId={currentUserId}
                           />
                         ) : isAiMessage ? (
-                          <div className="space-y-1.5">
+                          <div className="space-y-1.5 min-w-0 max-w-full overflow-x-hidden [overflow-wrap:anywhere]">
                             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0066FF] dark:text-sky-300">
                               <span>Talko Spark</span>
                               <span className="text-gray-400 dark:text-slate-500">·</span>

@@ -100,14 +100,14 @@ const CodeBlock: React.FC<{ language: string; code: string }> = ({
   const lines = useMemo(() => code.split('\n'), [code]);
 
   return (
-    <div className="my-2.5 rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950 text-slate-100">
+    <div className="my-2.5 w-full min-w-0 max-w-full rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950 text-slate-100">
       <div className="flex items-center justify-between px-3 py-1.5 bg-slate-900 border-b border-slate-800 text-[11px] text-slate-300">
-        <span className="font-mono lowercase">{language || 'kod'}</span>
+        <span className="font-mono lowercase truncate">{language || 'kod'}</span>
         <button
           type="button"
           onClick={(e) => void handleCopy(e)}
           aria-label="Kodu kopyala"
-          className="inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-800 text-slate-200 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1 px-2 py-1 rounded-md hover:bg-slate-800 text-slate-200 transition-colors cursor-pointer shrink-0"
         >
           {copied ? (
             <>
@@ -122,10 +122,12 @@ const CodeBlock: React.FC<{ language: string; code: string }> = ({
           )}
         </button>
       </div>
-      <pre className="p-3 overflow-x-auto text-[12.5px] leading-relaxed font-mono talko-scroll">
-        <code>
+      <pre className="p-3 w-full max-w-full overflow-x-auto text-[12.5px] leading-relaxed font-mono talko-scroll">
+        <code className="block w-max min-w-full">
           {lines.map((line, i) => (
-            <div key={i}>{highlightCodeLine(line, `l-${i}`)}</div>
+            <div key={i} className="whitespace-pre">
+              {line.length > 0 ? highlightCodeLine(line, `l-${i}`) : ' '}
+            </div>
           ))}
         </code>
       </pre>
@@ -164,7 +166,7 @@ function renderInlineMarkdown(text: string, keyPrefix: string): React.ReactNode[
       nodes.push(
         <code
           key={k}
-          className="px-1.5 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-800/90 text-[13px] font-mono text-slate-900 dark:text-sky-200"
+          className="px-1.5 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-800/90 text-[13px] font-mono text-slate-900 dark:text-sky-200 break-words [overflow-wrap:anywhere]"
         >
           {match[4]}
         </code>
@@ -218,13 +220,94 @@ function renderInlineMarkdown(text: string, keyPrefix: string): React.ReactNode[
   return nodes;
 }
 
+type TableAlign = 'left' | 'center' | 'right';
+
 type Block =
   | { type: 'code'; language: string; content: string }
+  | { type: 'table'; headers: string[]; alignments: TableAlign[]; rows: string[][] }
   | { type: 'heading'; level: number; text: string }
   | { type: 'blockquote'; lines: string[] }
   | { type: 'ul'; items: string[] }
   | { type: 'ol'; items: string[] }
   | { type: 'paragraph'; lines: string[] };
+
+function splitTableRow(line: string): string[] {
+  let raw = line.trim();
+  if (raw.startsWith('|')) {
+    raw = raw.slice(1);
+  }
+  if (raw.endsWith('|') && !raw.endsWith('\\|')) {
+    raw = raw.slice(0, -1);
+  }
+
+  const cells: string[] = [];
+  let current = '';
+  let inBackticks = false;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch === '\\' && raw[i + 1] === '|') {
+      current += '|';
+      i += 1;
+      continue;
+    }
+    if (ch === '`') {
+      inBackticks = !inBackticks;
+      current += ch;
+      continue;
+    }
+    if (ch === '|' && !inBackticks) {
+      cells.push(current.trim());
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+
+  cells.push(current.trim());
+  return cells;
+}
+
+function parseTableSeparator(line: string): TableAlign[] | null {
+  if (!line.includes('|')) return null;
+  const cells = splitTableRow(line);
+  if (cells.length === 0) return null;
+
+  const alignments: TableAlign[] = [];
+  for (const cell of cells) {
+    const cleaned = cell.trim();
+    if (!/^:?-{1,}:?$/.test(cleaned)) {
+      return null;
+    }
+    if (cleaned.startsWith(':') && cleaned.endsWith(':')) {
+      alignments.push('center');
+    } else if (cleaned.endsWith(':')) {
+      alignments.push('right');
+    } else {
+      alignments.push('left');
+    }
+  }
+  return alignments;
+}
+
+function isTableStart(lines: string[], index: number): boolean {
+  if (index + 1 >= lines.length) return false;
+  const headerLine = lines[index];
+  const separatorLine = lines[index + 1];
+  if (!headerLine.includes('|')) return false;
+
+  const alignments = parseTableSeparator(separatorLine);
+  if (!alignments) return false;
+
+  const headers = splitTableRow(headerLine);
+  return headers.length > 0 && headers.length === alignments.length;
+}
+
+function tableAlignClass(align: TableAlign | undefined): string {
+  if (align === 'center') return 'text-center';
+  if (align === 'right') return 'text-right';
+  return 'text-left';
+}
 
 function parseBlocks(raw: string): Block[] {
   const lines = raw.replace(/\r\n/g, '\n').split('\n');
@@ -251,6 +334,27 @@ function parseBlocks(raw: string): Block[] {
 
     if (!line.trim()) {
       i += 1;
+      continue;
+    }
+
+    // GFM Markdown table (header row + |---| separator + optional body rows)
+    if (isTableStart(lines, i)) {
+      const headers = splitTableRow(lines[i]);
+      const alignments = parseTableSeparator(lines[i + 1]) ?? [];
+      i += 2;
+      const rows: string[][] = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() &&
+        lines[i].includes('|') &&
+        !/^```/.test(lines[i])
+      ) {
+        const parsedRow = splitTableRow(lines[i]);
+        const normalized = headers.map((_, ci) => parsedRow[ci] ?? '');
+        rows.push(normalized);
+        i += 1;
+      }
+      blocks.push({ type: 'table', headers, alignments, rows });
       continue;
     }
 
@@ -300,6 +404,7 @@ function parseBlocks(raw: string): Block[] {
       i < lines.length &&
       lines[i].trim() &&
       !/^```/.test(lines[i]) &&
+      !isTableStart(lines, i) &&
       !/^#{1,4}\s+/.test(lines[i]) &&
       !/^>\s?/.test(lines[i]) &&
       !/^[-*+]\s+/.test(lines[i]) &&
@@ -315,7 +420,7 @@ function parseBlocks(raw: string): Block[] {
 }
 
 /**
- * Safe, streaming-resilient React-node Markdown renderer (no dangerouslySetInnerHTML).
+ * Safe, streaming-resilient React-node Markdown renderer with GFM tables (no dangerouslySetInnerHTML).
  */
 export const TalkoMarkdown: React.FC<TalkoMarkdownProps> = ({
   content,
@@ -326,7 +431,7 @@ export const TalkoMarkdown: React.FC<TalkoMarkdownProps> = ({
 
   return (
     <div
-      className={`text-[14.5px] leading-[1.58] space-y-2 break-words [overflow-wrap:anywhere] ${
+      className={`w-full min-w-0 max-w-full overflow-x-hidden text-[14.5px] leading-[1.58] space-y-2 break-words [overflow-wrap:anywhere] ${
         tone === 'outgoing' ? 'text-white' : 'text-gray-900 dark:text-slate-100'
       }`}
     >
@@ -338,6 +443,53 @@ export const TalkoMarkdown: React.FC<TalkoMarkdownProps> = ({
               language={block.language}
               code={block.content}
             />
+          );
+        }
+        if (block.type === 'table') {
+          return (
+            <div
+              key={idx}
+              className="my-2.5 w-full min-w-0 max-w-full overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-700/80 talko-scroll"
+            >
+              <table className="min-w-full border-collapse text-[13px] leading-snug">
+                <thead className="bg-slate-100/90 dark:bg-slate-800/85">
+                  <tr>
+                    {block.headers.map((header, hi) => (
+                      <th
+                        key={hi}
+                        className={`px-3 py-2 font-semibold text-gray-900 dark:text-white border-b border-slate-200 dark:border-slate-700 whitespace-nowrap ${tableAlignClass(
+                          block.alignments[hi]
+                        )}`}
+                      >
+                        {renderInlineMarkdown(header, `th-${idx}-${hi}`)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/80 dark:divide-slate-700/70">
+                  {block.rows.map((row, ri) => (
+                    <tr
+                      key={ri}
+                      className="odd:bg-white even:bg-slate-50/75 dark:odd:bg-slate-900/45 dark:even:bg-slate-800/35"
+                    >
+                      {block.headers.map((_, ci) => (
+                        <td
+                          key={ci}
+                          className={`px-3 py-2 text-gray-800 dark:text-slate-200 align-top break-words [overflow-wrap:anywhere] ${tableAlignClass(
+                            block.alignments[ci]
+                          )}`}
+                        >
+                          {renderInlineMarkdown(
+                            row[ci] ?? '',
+                            `td-${idx}-${ri}-${ci}`
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           );
         }
         if (block.type === 'heading') {
